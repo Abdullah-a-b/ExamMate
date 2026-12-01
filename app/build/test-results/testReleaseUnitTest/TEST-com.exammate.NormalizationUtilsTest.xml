@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.exammate.NormalizationUtilsTest" tests="4" skipped="0" failures="0" errors="0" timestamp="2026-11-30T18:50:54.053Z" hostname="ABDULLAH" time="0.003">
+  <properties/>
+  <testcase name="T03 normalizeCourseCode strips leading zeros and converts Arabic digits" classname="com.exammate.NormalizationUtilsTest" time="0.001"/>
+  <testcase name="normalizeDays and parseDayGroup match regardless of order" classname="com.exammate.NormalizationUtilsTest" time="0.001"/>
+  <testcase name="T04 in-person lecture 12_40 ends at 13_55" classname="com.exammate.NormalizationUtilsTest" time="0.001"/>
+  <testcase name="T05 blended lecture 11_15 ends at 12_05" classname="com.exammate.NormalizationUtilsTest" time="0.0"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>

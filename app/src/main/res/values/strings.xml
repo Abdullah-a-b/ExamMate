@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">ExamMate</string>
+    <string name="create_schedule">إنشاء جدول جديد</string>
+    <string name="import_exam_pdf">استيراد جدول الاختبارات (PDF)</string>
+    <string name="import_courses_image">استيراد جدول المواد (صورة)</string>
+    <string name="analyze">تحليل الجداول</string>
+    <string name="review">مراجعة</string>
+    <string name="save">حفظ</string>
+    <string name="cancel">إلغاء</string>
+    <string name="next_exam">الاختبار القادم</string>
+    <string name="no_exams">لا توجد اختبارات</string>
+    <string name="upcoming_exams">الاختبارات القادمة</string>
+    <string name="exam_schedule">جدول الاختبارات</string>
+    <string name="processing">جاري المعالجة…</string>
+    <string name="page_progress">الصفحة %1$d من %2$d</string>
+    <string name="matched">مطابقة</string>
+    <string name="needs_review">تحتاج مراجعة</string>
+    <string name="not_found">غير موجودة</string>
+    <string name="excluded">مستثناة</string>
+    <string name="course_name">اسم المادة</string>
+    <string name="course_code">رقم المادة</string>
+    <string name="exam_date">تاريخ الاختبار</string>
+    <string name="exam_time">وقت الاختبار</string>
+    <string name="delivery_mode">نمط التدريس</string>
+    <string name="in_person">وجاهي</string>
+    <string name="blended">مدمج</string>
+    <string name="lecture_days">أيام المحاضرة</string>
+    <string name="select_pdf">اختر ملف PDF</string>
+    <string name="select_image">اختر صورة</string>
+    <string name="start_analysis">بدء التحليل</string>
+    <string name="settings">الإعدادات</string>
+    <string name="schedule_saved">تم حفظ الجدول بنجاح</string>
+    <string name="minutes">دقيقة</string>
+    <string name="error_pdf_protected">الملف محمي بكلمة مرور</string>
+    <string name="error_image_unreadable">الصورة غير واضحة</string>
+    <string name="source_info">مصدر الاستخراج</string>
+    <string name="confirm">تأكيد</string>
+    <string name="edit">تعديل</string>
+</resources>

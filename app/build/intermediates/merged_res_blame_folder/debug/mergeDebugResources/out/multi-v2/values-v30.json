@@ -1,0 +1,19 @@
+{
+    "logs": [
+        {
+            "outputFile": "com.exammate.app-mergeDebugResources-60:/values-v30/values-v30.xml",
+            "map": [
+                {
+                    "source": "C:\\Users\\Abdullah\\.gradle\\caches\\8.14\\transforms\\e2030a7f4c4fd977290be49ef7d14767\\transformed\\material3-release\\res\\values-v30\\values-v30.xml",
+                    "from": {
+                        "startLines": "2",
+                        "startColumns": "4",
+                        "startOffsets": "55",
+                        "endColumns": "72",
+                        "endOffsets": "123"
+                    }
+                }
+            ]
+        }
+    ]
+}

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<testsuite name="com.exammate.ExamMatcherTest" tests="5" skipped="0" failures="0" errors="0" timestamp="2026-11-30T18:50:53.959Z" hostname="ABDULLAH" time="0.091">
+  <properties/>
+  <testcase name="T07 and T08 indirect matching distinguishes day groups with same start time" classname="com.exammate.ExamMatcherTest" time="0.075"/>
+  <testcase name="T06 direct matching by normalized course code" classname="com.exammate.ExamMatcherTest" time="0.008"/>
+  <testcase name="T10 unknown delivery mode or multiple candidates triggers NEEDS_REVIEW" classname="com.exammate.ExamMatcherTest" time="0.001"/>
+  <testcase name="T12 duplicate course rows in registration do not create duplicate exams" classname="com.exammate.ExamMatcherTest" time="0.002"/>
+  <testcase name="T09 excluded subjects are marked EXCLUDED without over-excluding" classname="com.exammate.ExamMatcherTest" time="0.004"/>
+  <system-out><![CDATA[]]></system-out>
+  <system-err><![CDATA[]]></system-err>
+</testsuite>
