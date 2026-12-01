@@ -10,6 +10,45 @@ import org.junit.Assume.assumeTrue
 import org.junit.Test
 
 class RegistrationFixtureTest {
+    private val expectedNames =
+        mapOf(
+            "072142500" to "بناء البرمجيات وتوثيقها",
+            "072143900" to "موضوعات خاصة في هندسة البرمجيات",
+            "075035200" to "علم البيانات والذكاء الاصطناعي",
+            "072134500" to "تكنولوجيا الحوسبة النقالة",
+            "011610800" to "مهارات الاتصال والتواصل (اللغة الإنجليزية 2)",
+        )
+
+    @Test
+    fun readsFullNamesAtBothImageSizes() {
+        val test = InstrumentationRegistry.getInstrumentation()
+        val assets = test.context.assets
+        assumeTrue("registration-local.jpg" in assets.list("").orEmpty())
+        val source = assets.open("registration-local.jpg").use { BitmapFactory.decodeStream(it) }
+        val engine = TesseractEngine(test.targetContext)
+        try {
+            for (w in listOf(source.width, 1198)) {
+                val bitmap =
+                    if (w == source.width) source
+                    else android.graphics.Bitmap.createScaledBitmap(source, w, 855, true)
+                val page =
+                    try {
+                        engine.recognizeRegistration(bitmap).getOrThrow()
+                    } finally {
+                        if (bitmap !== source) bitmap.recycle()
+                    }
+                val actual = CourseParser.parseFromOcrResult(page).filterNot { it.excluded }
+                for ((code, name) in expectedNames) assertEquals(
+                    "$w $code",
+                    name,
+                    actual.first { it.courseCodeRaw == code }.courseName,
+                )
+            }
+        } finally {
+            source.recycle()
+        }
+    }
+
     @Test
     fun savesAllMatchesThroughImportScreenWorkflow() =
         kotlinx.coroutines.runBlocking {
@@ -54,6 +93,7 @@ class RegistrationFixtureTest {
                 assertEquals(7, vm.tables.value)
                 val exams = repo.getExamsSync(id)
                 assertEquals(5, exams.size)
+                assertEquals(expectedNames, exams.associate { it.courseCode to it.courseName })
                 assertTrue(
                     exams.all { it.matchStatus == com.exammate.domain.model.MatchStatus.MATCHED }
                 )

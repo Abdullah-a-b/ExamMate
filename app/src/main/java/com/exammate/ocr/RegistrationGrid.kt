@@ -194,7 +194,9 @@ internal object RegistrationGrid {
                                 nameCell.right,
                                 minOf(nameCell.bottom, ink.last + 4),
                             )
-                        read(rect, cutoff = 0, mask = badge, line = true)
+                        read(rect, cutoff = 0, mask = badge, line = true).ifBlank {
+                            read(rect, cutoff = 160, mask = badge, line = true)
+                        }
                     }
                     .replace(Regex("""\s+"""), " ")
                     .trim()

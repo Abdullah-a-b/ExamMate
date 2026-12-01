@@ -109,6 +109,29 @@ object CourseParser {
         return parseCourseRows(rows, inPersonDuration, blendedDuration, customExclusions, sourceImageId)
     }
 
+    // Known OCR glyph confusions in academic vocabulary. Match whole words only.
+    private val printedWords = mapOf(
+        "الإرمجيات" to "البرمجيات", "الارمجيات" to "البرمجيات",
+        "الإرمهجيات" to "البرمجيات", "الإرمحيات" to "البرمجيات",
+        "توتيقها" to "توثيقها", "توتيق" to "توثيق",
+        "الانجليزية" to "الإنجليزية", "الانجليزيه" to "الإنجليزية",
+        "النقائنة" to "النقالة", "النقائة" to "النقالة"
+    )
+    internal fun cleanPrintedName(text: String): String =
+        Regex("[ء-ي]+").replace(text.trim()) { printedWords[it.value] ?: it.value }
+            .replace(Regex("""(?<![ء-ي])و +(?=[ء-ي])"""), "و")
+
+    internal fun completeRepeatedNames(rows: List<Course>): List<Course> {
+        val byCode = rows.groupBy { it.courseCodeNormalized }
+        return rows.map { row ->
+            val short = row.courseName
+            val longer = byCode[row.courseCodeNormalized].orEmpty().map { it.courseName }.distinct()
+                .filter { it.endsWith(" $short") }
+            if (row.courseCodeNormalized.isNotBlank() && longer.size == 1)
+                row.copy(courseName = longer.single()) else row
+        }
+    }
+
     fun parseCourseRows(
         rows: List<Map<String, String>>,
         inPersonDuration: Int = 75,
@@ -116,10 +139,10 @@ object CourseParser {
         customExclusions: List<String> = emptyList(),
         sourceImageId: Long = 0
     ): List<Course> {
-        return rows.mapNotNull { row ->
+        return completeRepeatedNames(rows.mapNotNull { row ->
             try {
                 val codeRaw = row["courseCode"]?.trim() ?: ""
-                val name = row["courseName"]?.trim() ?: ""
+                val name = cleanPrintedName(row["courseName"].orEmpty())
                 val days = row["days"]?.trim() ?: ""
                 val startTime = row["lectureStart"]?.trim() ?: ""
                 val modeStr = row["deliveryMode"]?.trim() ?: ""
@@ -165,7 +188,7 @@ object CourseParser {
             } catch (_: Exception) {
                 null
             }
-        }
+        })
     }
 
     private fun clean(text: String) = NormalizationUtils.normalizeCourseName(text)

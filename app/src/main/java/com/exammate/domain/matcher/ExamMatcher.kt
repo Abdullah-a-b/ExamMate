@@ -277,7 +277,7 @@ object ExamMatcher {
 
     private fun displayName(course: Course, slot: ExamSlot, method: MatchMethod, status: MatchStatus): String {
         val registered = course.courseName.trim()
-        val official = slot.courseName.trim()
+        val official = CourseParser.cleanPrintedName(slot.courseName)
         if (method != MatchMethod.DIRECT_BY_CODE || status != MatchStatus.MATCHED ||
             official.count(Char::isLetter) < 3) return registered
         fun normalized(name: String) = NormalizationUtils.normalizeCourseName(name)
