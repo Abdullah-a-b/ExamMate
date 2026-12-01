@@ -5,6 +5,8 @@ import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.border
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -36,6 +38,8 @@ fun ImportScreen(
     )
 
     val pdfUri by viewModel.pdfUri.collectAsState()
+    val examImageUris by viewModel.examImageUris.collectAsState()
+    val examImageNames by viewModel.examImageNames.collectAsState()
     val imageUris by viewModel.imageUris.collectAsState()
     val pdfName by viewModel.pdfName.collectAsState()
     val imageNames by viewModel.imageNames.collectAsState()
@@ -61,6 +65,22 @@ fun ImportScreen(
                 )
             }
             viewModel.setPdfUri(it)
+        }
+    }
+
+    val examImagesLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris: List<Uri> ->
+        if (uris.isNotEmpty()) {
+            uris.forEach { uri ->
+                runCatching {
+                    context.contentResolver.takePersistableUriPermission(
+                        uri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION
+                    )
+                }
+            }
+            viewModel.setExamImageUris(uris)
         }
     }
 
@@ -101,11 +121,12 @@ fun ImportScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding)
+                .verticalScroll(rememberScrollState())
                 .padding(24.dp),
             verticalArrangement = Arrangement.spacedBy(20.dp)
         ) {
             Text(
-                text = "١. جدول الاختبارات الجامعي (PDF)",
+                text = "١. جدول الاختبارات الجامعي (PDF أو صور)",
                 fontWeight = FontWeight.Bold,
                 fontSize = 18.sp,
                 color = Primary
@@ -145,16 +166,43 @@ fun ImportScreen(
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(pdfName, fontWeight = FontWeight.Medium)
                         Text("$pdfPageCount صفحة", color = ExcludedText, fontSize = 13.sp)
+                    } else if (examImageUris.isNotEmpty()) {
+                        Icon(Icons.Default.CheckCircle, null, tint = MatchedText, modifier = Modifier.size(32.dp))
                         Spacer(modifier = Modifier.height(8.dp))
+                        Text("${examImageUris.size} صورة محددة", fontWeight = FontWeight.Medium)
+                        Text(
+                            text = examImageNames.joinToString("، "),
+                            color = ExcludedText,
+                            fontSize = 12.sp
+                        )
                     }
-                    Button(
-                        onClick = { pdfLauncher.launch(arrayOf("application/pdf")) },
-                        colors = ButtonDefaults.buttonColors(containerColor = Primary)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Default.PictureAsPdf, null)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(if (pdfUri == null) "اختر ملف PDF" else "تغيير ملف PDF")
+                        OutlinedButton(
+                            onClick = { pdfLauncher.launch(arrayOf("application/pdf")) },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Default.PictureAsPdf, null)
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("اختيار PDF")
+                        }
+                        OutlinedButton(
+                            onClick = { examImagesLauncher.launch(arrayOf("image/*")) },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Default.Image, null)
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("اختيار صور")
+                        }
                     }
+                    Text(
+                        text = "اختر PDF أو مجموعة صور؛ اختيار أحد النوعين يستبدل النوع الآخر.",
+                        color = ExcludedText,
+                        fontSize = 12.sp
+                    )
                 }
             }
 
@@ -208,14 +256,14 @@ fun ImportScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.weight(1f))
+            Spacer(modifier = Modifier.height(8.dp))
 
             Button(
                 onClick = { viewModel.createScheduleAndStartAnalysis() },
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(56.dp),
-                enabled = pdfUri != null && imageUris.isNotEmpty() && pdfError == null && !isCreating,
+                enabled = (pdfUri != null || examImageUris.isNotEmpty()) && imageUris.isNotEmpty() && pdfError == null && !isCreating,
                 colors = ButtonDefaults.buttonColors(containerColor = Accent),
                 shape = RoundedCornerShape(12.dp)
             ) {
