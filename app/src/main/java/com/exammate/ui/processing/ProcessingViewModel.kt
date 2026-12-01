@@ -64,11 +64,20 @@ class ProcessingViewModel(
                 _progress.value = 0f
 
                 val prefs = context.getSharedPreferences("exam_mate_temp", Context.MODE_PRIVATE)
-                val pdfUriStr = prefs.getString("pdf_uri_$scheduleId", null)
-                val imageUriStrs = prefs.getStringSet("image_uris_$scheduleId", emptySet()).orEmpty()
+                // Prefer the current ordered keys; keep compatibility with older saved schedules.
+                val pdfUriStr = prefs.getString(
+                    "exam_pdf_uri_$scheduleId",
+                    prefs.getString("pdf_uri_$scheduleId", null)
+                )
+                val examImageUris = prefs.getString("exam_image_uris_ordered_$scheduleId", null)
+                    ?.lineSequence()?.filter { it.isNotBlank() }?.toList()
+                    ?: prefs.getStringSet("exam_image_uris_$scheduleId", emptySet()).orEmpty().toList()
+                val courseImageUris = prefs.getString("image_uris_ordered_$scheduleId", null)
+                    ?.lineSequence()?.filter { it.isNotBlank() }?.toList()
+                    ?: prefs.getStringSet("image_uris_$scheduleId", emptySet()).orEmpty().toList()
 
-                if (pdfUriStr == null || imageUriStrs.isEmpty()) {
-                    _error.value = "لم يتم العثور على الملفات المحددة"
+                if ((pdfUriStr == null && examImageUris.isEmpty()) || courseImageUris.isEmpty()) {
+                    _error.value = "لم يتم العثور على الملفات المحددة. ارجع إلى شاشة الاستيراد واختر جدول الاختبارات وصور المواد."
                     return@launch
                 }
 
@@ -84,7 +93,7 @@ class ProcessingViewModel(
                 _statusMessage.value = "قراءة صور جدول المواد المسجلة..."
                 _progress.value = 0.1f
                 val courses = processCoursesImages(
-                    imageUris = imageUriStrs.map { Uri.parse(it) },
+                    imageUris = courseImageUris.map { Uri.parse(it) },
                     inPersonDuration = inPersonDuration,
                     blendedDuration = blendedDuration,
                     customExclusions = customExclusions
@@ -92,14 +101,22 @@ class ProcessingViewModel(
 
                 if (!isActive) return@launch
 
-                _statusMessage.value = "قراءة صفحات جدول الاختبارات (PDF)..."
+                _statusMessage.value = if (pdfUriStr != null) {
+                    "قراءة صفحات جدول الاختبارات (PDF)..."
+                } else {
+                    "قراءة صور جدول الاختبارات..."
+                }
                 _progress.value = 0.25f
-                val pdfResult = processPdfExamSchedule(Uri.parse(pdfUriStr))
-                if (pdfResult.isFailure) {
-                    _error.value = pdfResult.exceptionOrNull()?.message ?: "تعذر قراءة ملف PDF"
+                val examResult = if (pdfUriStr != null) {
+                    processPdfExamSchedule(Uri.parse(pdfUriStr))
+                } else {
+                    processExamImages(examImageUris.map { Uri.parse(it) })
+                }
+                if (examResult.isFailure) {
+                    _error.value = examResult.exceptionOrNull()?.message ?: "تعذر قراءة جدول الاختبارات"
                     return@launch
                 }
-                val examSlots = pdfResult.getOrDefault(emptyList())
+                val examSlots = examResult.getOrDefault(emptyList())
 
                 if (!isActive) return@launch
 
@@ -167,6 +184,43 @@ class ProcessingViewModel(
         }
         allCourses
     }
+
+
+    private suspend fun processExamImages(imageUris: List<Uri>): Result<List<ExamSlot>> =
+        withContext(Dispatchers.IO) {
+            val allSlots = mutableListOf<ExamSlot>()
+            try {
+                imageUris.forEachIndexed { index, uri ->
+                    if (!isActive) return@withContext Result.failure(Exception("تم إلغاء المعالجة"))
+
+                    _currentPage.value = index + 1
+                    _totalPages.value = imageUris.size
+                    _statusMessage.value = "معالجة صورة جدول الاختبارات ${index + 1} من ${imageUris.size}..."
+                    _progress.value = 0.25f + (0.55f * (index + 1) / imageUris.size.coerceAtLeast(1))
+
+                    val bitmap = context.contentResolver.openInputStream(uri)?.use { stream ->
+                        BitmapFactory.decodeStream(stream)
+                    } ?: return@withContext Result.failure(
+                        IllegalStateException("تعذر فتح صورة جدول الاختبارات رقم ${index + 1}. جرّب اختيار صورة أخرى.")
+                    )
+
+                    try {
+                        val ocrResult = tesseractEngine.recognizeWithBoxes(bitmap, detectSeparators = true)
+                        val pageResult = ocrResult.getOrElse { error ->
+                            return@withContext Result.failure(
+                                IllegalStateException("تعذرت قراءة صورة جدول الاختبارات رقم ${index + 1}: ${error.localizedMessage}", error)
+                            )
+                        }
+                        allSlots.addAll(ExamScheduleParser.parseExamPage(pageResult, index + 1))
+                    } finally {
+                        if (!bitmap.isRecycled) bitmap.recycle()
+                    }
+                }
+                Result.success(allSlots)
+            } catch (e: Exception) {
+                Result.failure(e)
+            }
+        }
 
     private suspend fun processPdfExamSchedule(pdfUri: Uri): Result<List<ExamSlot>> =
         withContext(Dispatchers.IO) {
