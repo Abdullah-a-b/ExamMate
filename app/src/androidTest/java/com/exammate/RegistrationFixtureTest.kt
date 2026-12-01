@@ -11,6 +11,99 @@ import org.junit.Test
 
 class RegistrationFixtureTest {
     @Test
+    fun savesAllMatchesThroughImportScreenWorkflow() =
+        kotlinx.coroutines.runBlocking {
+            val test = InstrumentationRegistry.getInstrumentation()
+            val assets = test.context.assets
+            assumeTrue(
+                listOf("registration-local.jpg", "exam-fixture.pdf").all {
+                    it in assets.list("").orEmpty()
+                }
+            )
+            val app = test.targetContext.applicationContext as ExamMateApp
+            val repo = app.repository
+            val id = repo.createSchedule("اختبار", "", "", 4)
+            val prefs = app.getSharedPreferences("exam_mate_temp", 0)
+            val files = mutableListOf<java.io.File>()
+            try {
+                for ((key, asset) in
+                    mapOf(
+                        "exam_pdf_uri_$id" to "exam-fixture.pdf",
+                        "image_uris_ordered_$id" to "registration-local.jpg",
+                    )) {
+                    val f = java.io.File.createTempFile("fixture", asset.takeLast(4), app.cacheDir)
+                    files += f
+                    assets.open(asset).use { input -> f.outputStream().use { input.copyTo(it) } }
+                    prefs.edit().putString(key, android.net.Uri.fromFile(f).toString()).commit()
+                }
+                val vm =
+                    com.exammate.ui.processing.ProcessingViewModel(
+                        repo,
+                        app.settingsRepository,
+                        app,
+                        id,
+                    )
+                test.runOnMainSync { vm.startProcessing() }
+                kotlinx.coroutines.withTimeout(180000L) {
+                    while (!vm.isComplete.value && vm.error.value == null) kotlinx.coroutines.delay(
+                        200
+                    )
+                }
+                assertNull(vm.error.value)
+                assertEquals(4, vm.totalPages.value)
+                assertEquals(7, vm.tables.value)
+                val exams = repo.getExamsSync(id)
+                assertEquals(5, exams.size)
+                assertTrue(
+                    exams.all { it.matchStatus == com.exammate.domain.model.MatchStatus.MATCHED }
+                )
+                assertEquals(150, repo.getExamSlots(id).size)
+            } finally {
+                files.forEach { it.delete() }
+                prefs
+                    .edit()
+                    .remove("import_report_$id")
+                    .remove("exam_pdf_uri_$id")
+                    .remove("image_uris_ordered_$id")
+                    .commit()
+                repo.getSchedule(id)?.let { repo.deleteSchedule(it) }
+            }
+            Unit
+        }
+
+    @Test
+    fun standaloneSundayTable() {
+        val test = InstrumentationRegistry.getInstrumentation()
+        val assets = test.context.assets
+        assumeTrue("interval-local.jpg" in assets.list("").orEmpty())
+        val bitmap = assets.open("interval-local.jpg").use { BitmapFactory.decodeStream(it) }
+        val result =
+            try {
+                TesseractEngine(test.targetContext).readExamPage(bitmap, 1)
+            } finally {
+                bitmap.recycle()
+            }
+        val actual =
+            result.slots.map {
+                "${it.examDate} ${it.examStart}-${it.examEnd} ${it.lectureStart}-${it.lectureEnd}"
+            }
+        val expected =
+            assets.open("official-indirect.csv").bufferedReader().useLines { rows ->
+                rows
+                    .drop(1)
+                    .map { it.split(",") }
+                    .filter { it[1] == "ح+ث" }
+                    .flatMap { (day, _, exam, lectures) ->
+                        lectures.split(" ").map { "2026-12-$day $exam $it" }
+                    }
+                    .toList()
+            }
+        assertEquals("issues=${result.issues}", expected.sorted(), actual.sorted())
+        assertTrue(result.slots.all { it.dayGroupNormalized.split(",").toSet() == setOf("ح", "ث") })
+        assertTrue(result.issues.toString(), result.issues.isEmpty())
+    }
+
+    @Test
     fun readsActualRegistration() {
         val test = InstrumentationRegistry.getInstrumentation()
         val assets = test.context.assets

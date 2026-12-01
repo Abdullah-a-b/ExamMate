@@ -101,6 +101,9 @@ fun ReviewScreen(
         ) {
             item {
                 ReviewSummaryCard(exams)
+                val report = remember(scheduleId) { context.getSharedPreferences("exam_mate_temp", 0)
+                    .getString("import_report_$scheduleId", null) }
+                if (report != null) Text(report, modifier = Modifier.padding(top = 8.dp), fontSize = 14.sp)
             }
 
             if (exams.isEmpty()) {

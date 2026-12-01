@@ -145,7 +145,12 @@ object NormalizationUtils {
         fun outline(word: String) = word.replace('ذ','د').replace('ث','ت')
         val tokens = cleaned.replace(Regex("(?<=.)وال"), " وال").split(Regex("[^ء-ي]+")).map { token ->
             val bare = token.removePrefix("و")
-            weekdays.singleOrNull { outline(it) == outline(bare) } ?: if (bare in setOf("سن", "نس", "حث", "ثح")) bare.toList().joinToString(" ") else bare
+            weekdays.singleOrNull { outline(it) == outline(bare) }
+                ?: weekdays.singleOrNull { day ->
+                    // A noisy printed weekday may contain one misread letter.
+                    bare.length >= 5 && day.length == bare.length &&
+                        outline(day).zip(outline(bare)).count { (a,b) -> a != b } == 1
+                } ?: if (bare in setOf("سن", "نس", "حث", "ثح")) bare.toList().joinToString(" ") else bare
         }
         return normalizeDays(tokens.joinToString(" "))
     }

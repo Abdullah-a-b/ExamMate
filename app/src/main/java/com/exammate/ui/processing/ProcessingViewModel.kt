@@ -41,6 +41,9 @@ class ProcessingViewModel(
     private val _totalPages = MutableStateFlow(0)
     val totalPages: StateFlow<Int> = _totalPages
 
+    private val _tables = MutableStateFlow(0)
+    val tables: StateFlow<Int> = _tables
+
     private val _statusMessage = MutableStateFlow("جاري التجهيز...")
     val statusMessage: StateFlow<String> = _statusMessage
 
@@ -62,6 +65,9 @@ class ProcessingViewModel(
             try {
                 _error.value = null
                 _ocrWarning.value = null
+                _tables.value = 0
+                _currentPage.value = 0
+                _totalPages.value = 0
                 _progress.value = 0f
 
                 val prefs = context.getSharedPreferences("exam_mate_temp", Context.MODE_PRIVATE)
@@ -93,7 +99,9 @@ class ProcessingViewModel(
 
                 _statusMessage.value = "قراءة صور جدول المواد المسجلة..."
                 _progress.value = 0.1f
+                val registrationReads = mutableListOf<String>()
                 val courses = processCoursesImages(
+                    reads = registrationReads,
                     imageUris = courseImageUris.map { Uri.parse(it) },
                     inPersonDuration = inPersonDuration,
                     blendedDuration = blendedDuration,
@@ -155,6 +163,11 @@ class ProcessingViewModel(
                 }
                 repository.saveImport(scheduleId, courses, examSlots, exams)
 
+                val indirect = examSlots.count { it.tableType == com.exammate.domain.model.TableType.INDIRECT }
+                val source = if (pdfUriStr != null) "صفحات PDF" else "صور"
+                prefs.edit().putString("import_report_$scheduleId",
+                    "$source: ${_totalPages.value} • جداول مصوّرة: ${_tables.value}\nصفوف مستخرجة: ${examSlots.size} • منها فترات محاضرات: $indirect" +
+                    registrationReads.joinToString("\n", prefix="\n") + (issueSummary?.let { "\n$it" } ?: "")).apply()
                 _statusMessage.value = "اكتمل التحليل"
                 _progress.value = 1f
                 _isComplete.value = true
@@ -172,6 +185,7 @@ class ProcessingViewModel(
 
     private suspend fun processCoursesImages(
         imageUris: List<Uri>,
+        reads: MutableList<String>,
         inPersonDuration: Int,
         blendedDuration: Int,
         customExclusions: List<String>
@@ -195,6 +209,8 @@ class ProcessingViewModel(
                     sourceImageId = (idx + 1).toLong()
                 )
                 check(parsed.isNotEmpty()) { "تعذر استخراج المواد من الصورة رقم ${idx + 1}" }
+                val method = if (pageResult.tableRows.isEmpty()) "قراءة نصية" else "قراءة خلايا"
+                reads += "صورة التسجيل ${idx+1}: $method، ${bitmap.width}×${bitmap.height}"
                 allCourses.addAll(parsed)
             } finally {
                 if (!bitmap.isRecycled) {
@@ -219,6 +235,7 @@ class ProcessingViewModel(
                     _progress.value = 0.25f + (0.55f * (index + 1) / imageUris.size.coerceAtLeast(1))
 
                     val result = tesseractEngine.readExamImage(context,uri,index+1)
+                    _tables.value += result.tables
                     allSlots += result.slots
                     issues += result.issues
                 }
@@ -238,10 +255,11 @@ class ProcessingViewModel(
             ) { pageNum, total, bitmap ->
                 _currentPage.value = pageNum
                 _totalPages.value = total
-                _statusMessage.value = "معالجة الصفحة $pageNum من $total..."
+                _statusMessage.value = "معالجة صفحة PDF رقم $pageNum من $total..."
                 _progress.value = 0.25f + (0.55f * pageNum / total.coerceAtLeast(1))
 
                 tesseractEngine.readExamPage(bitmap, pageNum).let { result ->
+                    _tables.value += result.tables
                     allSlots += result.slots
                     issues += result.issues
                 }

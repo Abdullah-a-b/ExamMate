@@ -69,7 +69,14 @@ class TesseractEngine(private val context: Context) {
             val best = File(availability.dataPath, "tessdata/ara_best.traineddata")
             copyAssetIfExists("tessdata/ara_best.traineddata", best)
             if (reader.init(availability.dataPath, if (best.exists()) "ara_best" else "ara"))
-                RegistrationGrid.read(bitmap, reader) else emptyList()
+                RegistrationGrid.read(bitmap, reader).ifEmpty {
+                    val width = 1280
+                    val height = (bitmap.height.toLong()*width/bitmap.width).toInt()
+                    if (bitmap.width == width || height !in 100..4096) emptyList() else {
+                        val scaled = Bitmap.createScaledBitmap(bitmap,width,height,true)
+                        try { RegistrationGrid.read(scaled,reader) } finally { scaled.recycle() }
+                    }
+                } else emptyList()
         } catch (_: RuntimeException) { emptyList() } finally { reader.recycle() }
         return if (rows.isEmpty()) recognizeWithBoxes(bitmap)
             else Result.success(OcrPageResult("", emptyList(), bitmap.width, bitmap.height, tableRows=rows))

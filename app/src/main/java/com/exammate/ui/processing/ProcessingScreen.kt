@@ -31,7 +31,7 @@ fun ProcessingScreen(
     )
 
     val progress by viewModel.progress.collectAsState()
-    val currentPage by viewModel.currentPage.collectAsState()
+    val tables by viewModel.tables.collectAsState()
     val totalPages by viewModel.totalPages.collectAsState()
     val statusMessage by viewModel.statusMessage.collectAsState()
     val isComplete by viewModel.isComplete.collectAsState()
@@ -111,7 +111,7 @@ fun ProcessingScreen(
 
                     if (totalPages > 0) {
                         Text(
-                            text = "الصفحة $currentPage من $totalPages",
+                            text = "الجداول المصوّرة التي انتهى فحصها: $tables",
                             fontSize = 14.sp,
                             color = ExcludedText
                         )
