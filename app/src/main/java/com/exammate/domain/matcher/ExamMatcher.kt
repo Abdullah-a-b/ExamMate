@@ -76,7 +76,7 @@ object ExamMatcher {
         inPersonDuration: Int,
         blendedDuration: Int
     ): MatchResult {
-        if (NormalizationUtils.normalizeCourseCode(course.courseCodeRaw) in setOf("072144800", "72144800") || course.excluded || CourseParser.isExcluded(course.courseName, customExclusions)) {
+        if (course.excluded || CourseParser.isExcluded(course.courseName, customExclusions)) {
             return MatchResult(
                 exam = Exam(
                     courseId = course.id,
@@ -91,18 +91,31 @@ object ExamMatcher {
             )
         }
 
-        tryDirectMatch(course, examSlots)?.let { return it }
+        tryDirectMatch(course, examSlots)?.let { direct ->
+            return if (CourseParser.isExcluded(direct.exam.courseName, customExclusions))
+                direct.copy(status = MatchStatus.EXCLUDED, exam = direct.exam.copy(matchStatus = MatchStatus.EXCLUDED))
+            else direct
+        }
         tryIndirectMatch(course, examSlots, inPersonDuration, blendedDuration)?.let { return it }
 
         if (NormalizationUtils.normalizeDays(course.days).isEmpty() ||
             NormalizationUtils.parseTimeToMinutes(course.lectureStart) == null ||
             course.deliveryMode == DeliveryMode.UNKNOWN) {
-            val reason = "بيانات المحاضرة غير مكتملة؛ راجع استخراج جدول التسجيل"
+            val missing = listOfNotNull(
+                "أيام المحاضرة".takeIf { NormalizationUtils.normalizeDays(course.days).isEmpty() },
+                "وقت البداية".takeIf { NormalizationUtils.parseTimeToMinutes(course.lectureStart) == null },
+                "نوع التدريس".takeIf { course.deliveryMode == DeliveryMode.UNKNOWN })
+            val reason = "تعذر استخراج " + missing.joinToString("، ")
             return MatchResult(Exam(courseId = course.id, courseName = course.courseName,
                 courseCode = course.courseCodeRaw, matchStatus = MatchStatus.NEEDS_REVIEW, notes = reason),
                 MatchStatus.NEEDS_REVIEW, reason = reason)
         }
 
+        val hasDays = examSlots.any { it.tableType == TableType.INDIRECT &&
+            NormalizationUtils.daysMatch(NormalizationUtils.normalizeDays(course.days),
+                NormalizationUtils.parseDayGroup(it.dayGroupNormalized.ifBlank { it.dayGroup })) }
+        val reason = if (hasDays) "لم تطابق الفترة الكاملة للمحاضرة أي صف في مجموعة الأيام"
+            else "لم توجد مجموعة أيام المحاضرة في جدول الفترات"
         return MatchResult(
             exam = Exam(
                 courseId = course.id,
@@ -110,10 +123,10 @@ object ExamMatcher {
                 courseCode = course.courseCodeRaw,
                 matchStatus = MatchStatus.NOT_FOUND,
                 matchMethod = MatchMethod.NONE,
-                notes = "لم يتم العثور على موعد اختبار مطابق"
+                notes = reason
             ),
             status = MatchStatus.NOT_FOUND,
-            reason = "لم يتم العثور على موعد اختبار مطابق"
+            reason = reason
         )
     }
 
@@ -216,20 +229,7 @@ object ExamMatcher {
         val duration = when (course.deliveryMode) {
             DeliveryMode.IN_PERSON -> inPersonDuration
             DeliveryMode.BLENDED -> blendedDuration
-            DeliveryMode.UNKNOWN -> {
-                return MatchResult(
-                    exam = Exam(
-                        courseId = course.id,
-                        courseName = course.courseName,
-                        courseCode = course.courseCodeRaw,
-                        matchStatus = MatchStatus.NEEDS_REVIEW,
-                        matchMethod = MatchMethod.NONE,
-                        notes = "نمط التدريس غير محدد (وجاهي/مدمج) — يرجى التحديد"
-                    ),
-                    status = MatchStatus.NEEDS_REVIEW,
-                    reason = "نمط التدريس غير محدد"
-                )
-            }
+            DeliveryMode.UNKNOWN -> return null
         }
 
         val courseStartMin = NormalizationUtils.parseTimeToMinutes(course.lectureStart) ?: return null
@@ -237,11 +237,7 @@ object ExamMatcher {
 
         // Strict match: same day group AND exact lecture start + end (no silent nearest-time guessing)
         val matchingSlots = indirectSlots.filter { slot ->
-            val slotDays = slot.dayGroupNormalized
-                .split(",")
-                .map { it.trim() }
-                .filter { it.isNotEmpty() }
-                .ifEmpty { NormalizationUtils.parseDayGroup(slot.dayGroup) }
+            val slotDays = NormalizationUtils.parseDayGroup(slot.dayGroupNormalized.ifBlank { slot.dayGroup })
 
             if (!NormalizationUtils.daysMatch(courseDays, slotDays)) return@filter false
 
@@ -279,6 +275,20 @@ object ExamMatcher {
         return null
     }
 
+    private fun displayName(course: Course, slot: ExamSlot, method: MatchMethod, status: MatchStatus): String {
+        val registered = course.courseName.trim()
+        val official = slot.courseName.trim()
+        if (method != MatchMethod.DIRECT_BY_CODE || status != MatchStatus.MATCHED ||
+            official.count(Char::isLetter) < 3) return registered
+        fun normalized(name: String) = NormalizationUtils.normalizeCourseName(name)
+            .filter(Char::isLetterOrDigit)
+        val damaged = registered.startsWith("مادة (") || registered.count(Char::isLetter) < 3 ||
+            registered.any { it == '�' || it == '?' || it == '؟' } ||
+            (registered.any { it in 'a'..'z' } && official.none { it in 'A'..'z' }) ||
+            normalized(registered).let { it.length < normalized(official).length && it in normalized(official) }
+        return if (damaged) official else registered
+    }
+
     private fun createExamFromSlot(
         course: Course,
         slot: ExamSlot,
@@ -292,7 +302,7 @@ object ExamMatcher {
 
         return Exam(
             courseId = course.id,
-            courseName = course.courseName,
+            courseName = displayName(course, slot, method, status),
             courseCode = course.courseCodeRaw,
             examDate = slot.examDate,
             examDay = examDay,

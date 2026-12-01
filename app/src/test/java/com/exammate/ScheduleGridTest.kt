@@ -38,7 +38,7 @@ class ScheduleGridTest {
         assertEquals("13:55", slots.last().lectureEnd)
         assertEquals(3, slots.last().timetablePage)
         val matched =
-            ExamMatcher.matchAll(listOf(course("072134500"), course("072144800")), slots).single()
+            ExamMatcher.matchAll(listOf(course("072134500"), course("072144800").copy(courseName = "مشروع بحث 2")), slots).single()
         assertEquals(MatchMethod.DIRECT_BY_CODE, matched.exam.matchMethod)
         assertEquals("072134500", matched.exam.courseCode)
     }
@@ -126,5 +126,45 @@ class ScheduleGridTest {
         assertEquals("090000001", c.courseCodeNormalized)
         assertEquals("تجريبية", c.courseName)
         assertEquals("13:55", c.lectureEndCalculated)
+    }
+
+    @Test fun readsWrappedNamesAndReorderedDayColumnsWithoutMixingCodes() {
+        fun w(t: String, x: Int, y: Int) = com.exammate.ocr.OcrWord(t,x,y,x+12,y+8)
+        val words = listOf(w("اسم",300,10), w("يوم",100,10), w("وقت",200,10), w("نمط",400,10),
+            w("090000001",500,50), w("مبادئ",320,50), w("التحليل",290,50), w("العددي",300,60),
+            w("السبت/الاثنين",100,50), w("١٠:٠٠",200,50), w("وجاهى",400,50),
+            w("090000002",500,90), w("نظم",320,90), w("المعلومات",290,90),
+            w("ح،ث",100,90), w("١٣:٠٠",200,90), w("مدمح",400,90))
+        val rows = com.exammate.domain.parser.CourseParser.parseFromOcrResult(
+            com.exammate.ocr.OcrPageResult("", words, 600, 110))
+        assertEquals(listOf("مبادئ التحليل العددي","نظم المعلومات"), rows.map { it.courseName })
+        assertEquals(listOf("س ن","ح ث"), rows.map { it.days })
+        assertEquals(listOf("11:15","13:50"), rows.map { it.lectureEndCalculated })
+        assertEquals(listOf("090000001","090000002"), rows.map { it.courseCodeRaw })
+    }
+
+    @Test fun inheritsOnlyTheDateAndDaysCoveredByEachSpan() {
+        val html = indirect.replace("<td>السبت، الاثنين</td>", "<td rowspan='2'>السبت، الاثنين</td>")
+            .replace("<td>2026/12/05</td>", "<td rowspan='2'>2026/12/05</td>")
+            .replace("</table>", "<tr><td>09:00 - 10:00</td><td>10:00 - 10:50</td></tr>" +
+                "<tr><td>11:00 - 12:00</td><td>الأحد والثلاثاء</td><td>2026/12/06</td><td>11:00 - 11:50</td></tr></table>")
+        val slots = ScheduleGrid.parseHtml(html,1)
+        assertEquals(listOf("س,ن","س,ن","ح,ث"), slots.map { it.dayGroupNormalized })
+        assertEquals(listOf("2026-12-05","2026-12-05","2026-12-06"), slots.map { it.examDate })
+    }
+
+    @Test fun officialNameRepairsDamagedRegistrationNameOnVerifiedCode() {
+        val slots = ScheduleGrid.parseHtml(direct,1).map { it.copy(courseName="اسم رسمي") }
+        val exam = ExamMatcher.matchAll(listOf(course("072134500").copy(courseName="؟؟")), slots).single().exam
+        assertEquals("اسم رسمي", exam.courseName)
+    }
+
+    @Test fun reportsAllMissingRegistrationFieldsForObservedReviewCodes() {
+        for (code in listOf("072142500","072143900","075035200")) {
+            val result = ExamMatcher.matchAll(listOf(course(code).copy(days="",lectureStart="",
+                deliveryMode=DeliveryMode.UNKNOWN)), ScheduleGrid.parseHtml(indirect,1)).single()
+            assertEquals(MatchStatus.NEEDS_REVIEW, result.status)
+            for (field in listOf("أيام","البداية","التدريس")) assertTrue(field in result.reason)
+        }
     }
 }

@@ -5,6 +5,9 @@ import java.util.Calendar
 import java.util.Locale
 
 object TimeUtils {
+    fun displayInterval(start: String, end: String): String =
+        "\u2066" + listOf(start, end).filter { it.isNotBlank() }.joinToString(" - ") + "\u2069"
+
 
     private fun isoFormat() = SimpleDateFormat("yyyy-MM-dd", Locale.US).apply { isLenient = false }
     private fun displayFormat() = SimpleDateFormat("dd/MM/yyyy", Locale.US).apply { isLenient = false }

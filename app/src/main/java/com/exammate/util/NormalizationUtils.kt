@@ -143,8 +143,9 @@ object NormalizationUtils {
         // Resolve common dotted-letter substitutions only inside complete weekday names.
         val weekdays = listOf("السبت","الاحد","الاثنين","الثلاثاء","الاربعاء","الخميس","الجمعه")
         fun outline(word: String) = word.replace('ذ','د').replace('ث','ت')
-        val tokens = cleaned.split(Regex("[^ء-ي]+")).map { token ->
-            weekdays.singleOrNull { outline(it) == outline(token) } ?: token
+        val tokens = cleaned.replace(Regex("(?<=.)وال"), " وال").split(Regex("[^ء-ي]+")).map { token ->
+            val bare = token.removePrefix("و")
+            weekdays.singleOrNull { outline(it) == outline(bare) } ?: if (bare in setOf("سن", "نس", "حث", "ثح")) bare.toList().joinToString(" ") else bare
         }
         return normalizeDays(tokens.joinToString(" "))
     }
@@ -163,8 +164,8 @@ object NormalizationUtils {
     fun detectDeliveryMode(text: String): String {
         val normalized = normalizeCourseName(text)
         return when {
-            normalized.contains("وجاهي") -> "IN_PERSON"
-            normalized.contains("مدمج") -> "BLENDED"
+            Regex("وجاه[يى]?").containsMatchIn(normalized) -> "IN_PERSON"
+            Regex("مدم[جحخ]").containsMatchIn(normalized) -> "BLENDED"
             else -> "UNKNOWN"
         }
     }

@@ -295,7 +295,7 @@ fun ExamReviewCard(
                         Column {
                             Text("الوقت", fontSize = 12.sp, color = ExcludedText)
                             Text(
-                                "${exam.examStart}${if (exam.examEnd.isNotBlank()) " - ${exam.examEnd}" else ""}",
+                                "${TimeUtils.displayInterval(exam.examStart, exam.examEnd)}",
                                 fontWeight = FontWeight.Medium
                             )
                         }

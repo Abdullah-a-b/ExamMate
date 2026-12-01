@@ -125,6 +125,12 @@ class ProcessingViewModel(
                 _statusMessage.value = "حفظ البيانات ومطابقة الاختبارات..."
                 _progress.value = 0.85f
 
+                if (android.util.Log.isLoggable("ExamMateOCR", android.util.Log.DEBUG)) {
+                    courses.forEach { android.util.Log.d("ExamMateOCR", "course ${it.courseCodeRaw} ${it.courseName} days=${it.days} mode=${it.deliveryMode} lecture=${it.lectureStart}-${it.lectureEndCalculated} excluded=${it.excluded}") }
+                    examSlots.filter { it.tableType == com.exammate.domain.model.TableType.INDIRECT }.forEach {
+                        android.util.Log.d("ExamMateOCR", "page=${it.timetablePage} days=${it.dayGroup} lecture=${it.lectureStart}-${it.lectureEnd} exam=${it.examDate} ${it.examStart}-${it.examEnd}")
+                    }
+                }
                 val matchResults = ExamMatcher.matchAll(
                     courses = courses.mapIndexed { i, course -> course.copy(id = i + 1L) },
                     examSlots = examSlots.mapIndexed { i, slot -> slot.copy(id = i + 1L) },
@@ -132,6 +138,8 @@ class ProcessingViewModel(
                     inPersonDuration = inPersonDuration,
                     blendedDuration = blendedDuration
                 )
+                if (android.util.Log.isLoggable("ExamMateOCR", android.util.Log.DEBUG))
+                    matchResults.forEach { android.util.Log.d("ExamMateOCR", "${it.exam.courseCode} ${it.status} ${it.reason}") }
                 val issueSummary = extractionIssues.takeIf { it.isNotEmpty() }?.let {
                     "استخراج غير مكتمل (${it.size}). " + it.take(3).joinToString("، ")
                 }

@@ -14,7 +14,7 @@ object CourseParser {
     val defaultExcludedSubjects = listOf(
         "مشروع 1",
         "مشروع 2",
-        "مشروع بحث (1)",
+        "مشروع بحث (1)", "مشروع البحث", "مشروع البحث 1", "مشروع البحث 2",
         "مشروع بحث 1", "مشروع بحث 2", "مشروع تخرج 1", "مشروع تخرج 2",
         "مشروع التخرج 1", "مشروع التخرج 2", "تدريب", "التدريب", "خدمة المجتمع",
         "تدريب عملي",
@@ -54,110 +54,57 @@ object CourseParser {
             return parseCourseRows(fallbackRows, inPersonDuration, blendedDuration, customExclusions, sourceImageId)
         }
 
-        val codePattern = Regex("^[0-9٠-٩]{6,10}$")
-        val timePattern = Regex("\\d{1,2}:\\d{2}")
-        val dayTokens = setOf("س", "ن", "ح", "ث", "ر", "خ")
+        val codes = ocr.words.filter { codeToken.matches(clean(it.text)) }.sortedBy { it.centerY }
+        if (codes.isEmpty()) return parseCourseRows(parseFromOcrLines(ocr.fullText.lines()),
+            inPersonDuration, blendedDuration, customExclusions, sourceImageId)
 
-        // 1. Find all course code anchors sorted top-to-bottom
-        val codeWords = ocr.words
-            .filter { codePattern.matches(NormalizationUtils.normalizeDigits(it.text).trim()) }
-            .sortedBy { it.centerY }
-
-        if (codeWords.isEmpty()) {
-            val fallbackRows = parseFromOcrLines(ocr.fullText.lines())
-            return parseCourseRows(fallbackRows, inPersonDuration, blendedDuration, customExclusions, sourceImageId)
-        }
-
-        val rows = mutableListOf<Map<String, String>>()
-        val w = ocr.imageWidth.coerceAtLeast(1)
-
-        val firstCode = codeWords.first()
-        val headerWords = ocr.words.filter { it.bottom <= firstCode.top }
-        val fields = mapOf(
-            "section" to Regex("شعب"), "courseName" to Regex("اسم"),
-            "days" to Regex("ايام|يوم"), "lectureStart" to Regex("وقت|توقيت|بداي"),
-            "deliveryMode" to Regex("نمط|نوع التدريس")
-        )
-        val headers = fields.mapNotNull { (key, label) ->
-            headerWords.lastOrNull { label.containsMatchIn(NormalizationUtils.normalizeCourseName(it.text)) }
-                ?.let { key to it.centerX }
-        }.toMap()
-        for (i in codeWords.indices) {
-            val codeWord = codeWords[i]
-            val prevY = if (i > 0) codeWords[i - 1].centerY else Int.MIN_VALUE
-            val nextY = if (i < codeWords.lastIndex) codeWords[i + 1].centerY else Int.MAX_VALUE
-
-            val topBound = if (prevY == Int.MIN_VALUE) codeWord.centerY - 120 else (prevY + codeWord.centerY) / 2
-            val bottomBound = if (nextY == Int.MAX_VALUE) codeWord.centerY + 120 else (codeWord.centerY + nextY) / 2
-
-            val rowWords = ocr.words
-                .filter { it.centerY in topBound..bottomBound && (i > 0 || headers.isEmpty() || it !in headerWords) }
-                .sortedBy { it.centerX }
-
-            val rowMap = mutableMapOf<String, String>()
-            rowMap["courseCode"] = NormalizationUtils.normalizeDigits(codeWord.text).trim()
-
-            // Time token
-            val timeWord = rowWords.firstNotNullOfOrNull { word ->
-                val norm = NormalizationUtils.normalizeDigits(word.text)
-                timePattern.find(norm)?.value
+        val first = codes.first()
+        val pitch = codes.zipWithNext { a, b -> b.centerY - a.centerY }.filter { it > first.height }
+            .sorted().let { it.getOrNull(it.size / 2) } ?: first.height * 4
+        val headings = ocr.words.filter { it.bottom <= first.top && it.centerY >= first.centerY - pitch * 2 }
+        val columns = headings.mapNotNull { word ->
+            val field = when {
+                Regex("اسم|اصم|إسم").containsMatchIn(clean(word.text)) -> "courseName"
+                Regex("ايام|يوم|اليوم").containsMatchIn(clean(word.text)) -> "days"
+                Regex("وقت|توقيت|بداي|من$").containsMatchIn(clean(word.text)) -> "lectureStart"
+                Regex("نمط|نوع|تدريس").containsMatchIn(clean(word.text)) -> "deliveryMode"
+                Regex("شعب").containsMatchIn(clean(word.text)) -> "section"
+                Regex("مدرس|محاضر$|قاع|ساعات|قسم|مبنى|كلية|نهاي|الى$").containsMatchIn(clean(word.text)) -> "other${word.centerX}"
+                else -> null
             }
-            if (timeWord != null) {
-                rowMap["lectureStart"] = timeWord
-            }
-
-            // Delivery mode (tolerate minor Arabic OCR glyph noise)
-            val rowJoined = rowWords.joinToString(" ") { it.text }
-            when {
-                rowJoined.contains("وجاه") -> rowMap["deliveryMode"] = "وجاهي"
-                rowJoined.contains("مدمج") || rowJoined.contains("مدمح") -> rowMap["deliveryMode"] = "مدمج"
-            }
-
-            // Days: standalone day letters in the middle-left portion (avoiding course name on the right)
-            val daysFound = rowWords
-                .filter { it.centerX < w * 0.55f }
-                .map { NormalizationUtils.normalizeCourseName(it.text) }
-                .filter { it in dayTokens }
-            if (daysFound.isNotEmpty()) {
-                // Reverse X-order because Arabic reads right-to-left
-                rowMap["days"] = daysFound.reversed().joinToString(" ")
-            }
-
-            // Course name: Arabic words in the course name region (right half, left of the code column)
-            val nameWords = rowWords
-                .filter { word ->
-                    word.centerX in (w * 0.52f).toInt()..(codeWord.left + 10) &&
-                        !codePattern.matches(NormalizationUtils.normalizeDigits(word.text)) &&
-                        !word.text.contains("وجاه") &&
-                        !word.text.contains("مدمج") &&
-                        !word.text.contains("مدمح")
+            field?.let { it to word.centerX }
+        }.groupBy({ it.first }, { it.second }).mapValues { it.value.average().toInt() } +
+            ("courseCode" to first.centerX)
+        val rows = codes.mapIndexed { i, code ->
+            val top = codes.getOrNull(i-1)?.let { (it.centerY + code.centerY)/2 } ?: code.centerY - pitch/2
+            val bottom = codes.getOrNull(i+1)?.let { (it.centerY + code.centerY)/2 } ?: code.centerY + pitch/2
+            val words = ocr.words.filter { it.centerY in top until bottom && it !in headings && it != code }
+            fun readingOrder(tokens: List<OcrWord>): String {
+                val lines = mutableListOf<MutableList<OcrWord>>()
+                for (w in tokens.sortedBy { it.centerY }) {
+                    val line = lines.lastOrNull()
+                    if (line == null || w.centerY - line.first().centerY > maxOf(1, w.height/2))
+                        lines.add(mutableListOf(w)) else line.add(w)
                 }
-                .sortedByDescending { it.centerX } // Right-to-left order
-
-            if (nameWords.isNotEmpty()) {
-                rowMap["courseName"] = nameWords.joinToString(" ") { it.text }.trim()
+                return lines.joinToString(" ") { line -> line.sortedByDescending { it.centerX }.joinToString(" ") { it.text } }
             }
-
-            // Assign only unambiguous values under printed registration headings.
-            for ((field, x) in headers) {
-                val distance = (headers.values + codeWord.centerX).filter { it != x }
-                    .minOfOrNull { kotlin.math.abs(it-x) } ?: continue
-                val words = rowWords.filter { kotlin.math.abs(it.centerX-x) <= distance/2 }
-                val value = words.sortedByDescending { it.centerX }.joinToString(" ") { it.text }
-                when (field) {
-                    "section" -> words.map { NormalizationUtils.normalizeDigits(it.text) }
-                        .singleOrNull { it.matches(Regex("[0-9]{1,3}")) }?.let { rowMap[field] = it }
-                    "days" -> NormalizationUtils.normalizeDays(value).takeIf { it.isNotEmpty() }
-                        ?.let { rowMap[field] = it.joinToString(" ") }
-                    "lectureStart" -> timePattern.find(NormalizationUtils.normalizeDigits(value))
-                        ?.let { rowMap[field] = it.value }
-                    "deliveryMode" -> if (NormalizationUtils.detectDeliveryMode(value) != "UNKNOWN") rowMap[field] = value
-                    "courseName" -> if (value.any { it in 'ا'..'ي' } && headers.size >= 3) rowMap[field] = value
-                }
+            fun cell(key: String) = words.filter { w ->
+                columns.minByOrNull { kotlin.math.abs(it.value - w.centerX) }?.key == key
             }
-            rows.add(rowMap)
+            val all = readingOrder(words)
+            val nameWords = if ("courseName" in columns) cell("courseName") else words.filter {
+                it.centerX < code.left && it.centerX > ocr.imageWidth * 0.52 &&
+                    NormalizationUtils.detectDeliveryMode(it.text) == "UNKNOWN" &&
+                    NormalizationUtils.normalizeDays(it.text).isEmpty() && !clock.containsMatchIn(clean(it.text))
+            }
+            val dayText = if ("days" in columns) readingOrder(cell("days")) else all
+            val timeText = if ("lectureStart" in columns) readingOrder(cell("lectureStart")) else all
+            mapOf("courseCode" to clean(code.text), "courseName" to readingOrder(nameWords),
+                "days" to NormalizationUtils.parseDayGroup(dayText).joinToString(" "),
+                "lectureStart" to startTime(timeText),
+                "deliveryMode" to (if ("deliveryMode" in columns) readingOrder(cell("deliveryMode")) else all),
+                "section" to cell("section").singleOrNull()?.text.orEmpty())
         }
-
         return parseCourseRows(rows, inPersonDuration, blendedDuration, customExclusions, sourceImageId)
     }
 
@@ -175,7 +122,7 @@ object CourseParser {
                 val days = row["days"]?.trim() ?: ""
                 val startTime = row["lectureStart"]?.trim() ?: ""
                 val modeStr = row["deliveryMode"]?.trim() ?: ""
-                val section = row["section"]?.trim() ?: ""
+                val section = NormalizationUtils.normalizeDigits(row["section"].orEmpty()).trim()
                 val creditHours = row["creditHours"]?.trim()?.toIntOrNull() ?: 0
                 val instructor = row["instructor"]?.trim() ?: ""
                 val department = row["department"]?.trim() ?: ""
@@ -220,52 +167,29 @@ object CourseParser {
         }
     }
 
-    fun parseFromOcrLines(lines: List<String>): List<Map<String, String>> {
-        val rows = mutableListOf<Map<String, String>>()
-        val codePattern = Regex("[0-9٠-٩]{6,10}")
-        val timePattern = Regex("\\d{1,2}:\\d{2}")
-        val dayPatterns = listOf("س ن", "ح ث", "س ر", "ن ر", "ح خ", "س", "ن", "ح", "ث", "ر", "خ")
+    private fun clean(text: String) = NormalizationUtils.normalizeCourseName(text)
+        .replace(Regex("[\\p{Cf}|]"), "").trim()
 
-        for (line in lines) {
-            val normalized = NormalizationUtils.normalizeDigits(line)
-            val codeMatch = codePattern.find(normalized) ?: continue
+    private val codeToken = Regex("""[0-9]{6,10}""")
+    private val clock = Regex("""(?<!\d)(?:[01]?\d|2[0-3])\s*[:.،]\s*[0-5]\d(?:\s*(?:[صم](?![ء-ي])|[AP]M))?(?!\d)""", RegexOption.IGNORE_CASE)
 
-            val row = mutableMapOf<String, String>()
-            row["courseCode"] = codeMatch.value
+    private fun startTime(text: String): String {
+        val minutes = clock.findAll(clean(text)).mapNotNull {
+            NormalizationUtils.parseTimeToMinutes(it.value.replace(" ", ""))
+        }.distinct().toList()
+        return if (minutes.size in 1..2) NormalizationUtils.minutesToTimeString(minutes.min()) else ""
+    }
 
-            timePattern.find(normalized)?.let {
-                row["lectureStart"] = it.value
-            }
-
-            when {
-                line.contains("وجاه") -> row["deliveryMode"] = "وجاهي"
-                line.contains("مدمج") || line.contains("مدمح") -> row["deliveryMode"] = "مدمج"
-            }
-
-            for (dp in dayPatterns) {
-                if (Regex("(^|\\s)$dp(\\s|$)").containsMatchIn(line)) {
-                    row["days"] = dp
-                    break
-                }
-            }
-
-            val nameMatches = Regex("[\\u0600-\\u06FF0-9()\\s]{3,}").findAll(line).toList()
-            val bestName = nameMatches
-                .map { it.value.trim() }
-                .filter {
-                    it.length > 3 &&
-                        !it.contains("وجاه") &&
-                        !it.contains("مدمج") &&
-                        !codePattern.matches(NormalizationUtils.normalizeDigits(it))
-                }
-                .maxByOrNull { it.length }
-
-            if (bestName != null) {
-                row["courseName"] = bestName
-            }
-
-            rows.add(row)
-        }
-        return rows
+    fun parseFromOcrLines(lines: List<String>): List<Map<String, String>> = lines.mapNotNull { line ->
+        val text = clean(line)
+        val code = Regex("""(?<!\d)\d{6,10}(?!\d)""").findAll(text).singleOrNull() ?: return@mapNotNull null
+        val rest = clock.replace(text.removeRange(code.range), " ")
+        val name = rest.split(Regex("""\s+""")).filter { token ->
+            NormalizationUtils.parseDayGroup(token).isEmpty() &&
+                NormalizationUtils.detectDeliveryMode(token) == "UNKNOWN" &&
+                token.any(Char::isLetterOrDigit)
+        }.joinToString(" ")
+        mapOf("courseCode" to code.value, "courseName" to name, "lectureStart" to startTime(text),
+            "days" to NormalizationUtils.parseDayGroup(rest).joinToString(" "), "deliveryMode" to rest)
     }
 }
