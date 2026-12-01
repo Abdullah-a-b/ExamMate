@@ -3,9 +3,31 @@ package com.exammate.data.local.dao
 import androidx.room.*
 import com.exammate.data.local.entity.*
 import kotlinx.coroutines.flow.Flow
+import com.exammate.util.NormalizationUtils
 
 @Dao
 interface ExamMateDao {
+    @Transaction
+    suspend fun replaceImport(scheduleId: Long, courses: List<CourseEntity>, slots: List<ExamSlotEntity>, exams: List<ExamEntity>) {
+        val manual = getExamsByScheduleSync(scheduleId)
+            .filter { it.matchMethod == "MANUAL" && it.courseCode.isNotBlank() }
+            .groupBy { NormalizationUtils.normalizeCourseCode(it.courseCode) }
+        deleteExamsBySchedule(scheduleId)
+        deleteExamSlotsBySchedule(scheduleId)
+        deleteCoursesBySchedule(scheduleId)
+        val courseIds = insertCourses(courses)
+        val slotIds = insertExamSlots(slots)
+        insertExams(exams.map { exam ->
+            val courseId = courseIds[(exam.courseId - 1).toInt()]
+            val edited = manual[NormalizationUtils.normalizeCourseCode(exam.courseCode)]?.singleOrNull()
+            // Slot IDs belong to the previous import. A manual appointment keeps its reviewed details.
+            edited?.copy(courseId = courseId, sourceSlotId = 0L) ?: exam.copy(
+                courseId = courseId,
+                sourceSlotId = slotIds.getOrNull((exam.sourceSlotId - 1).toInt()) ?: 0L
+            )
+        })
+    }
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertSchedule(schedule: ScheduleEntity): Long
 
@@ -57,10 +79,10 @@ interface ExamMateDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertExam(exam: ExamEntity): Long
 
-    @Query("SELECT * FROM exams WHERE scheduleId = :scheduleId ORDER BY CASE WHEN examDate = '' THEN 1 ELSE 0 END, examDate ASC, examStart ASC")
+    @Query("SELECT * FROM exams WHERE scheduleId = :scheduleId AND matchStatus != 'EXCLUDED' ORDER BY CASE WHEN examDate = '' THEN 1 ELSE 0 END, examDate ASC, examStart ASC")
     fun getExamsBySchedule(scheduleId: Long): Flow<List<ExamEntity>>
 
-    @Query("SELECT * FROM exams WHERE scheduleId = :scheduleId ORDER BY CASE WHEN examDate = '' THEN 1 ELSE 0 END, examDate ASC, examStart ASC")
+    @Query("SELECT * FROM exams WHERE scheduleId = :scheduleId AND matchStatus != 'EXCLUDED' ORDER BY CASE WHEN examDate = '' THEN 1 ELSE 0 END, examDate ASC, examStart ASC")
     suspend fun getExamsByScheduleSync(scheduleId: Long): List<ExamEntity>
 
     @Update

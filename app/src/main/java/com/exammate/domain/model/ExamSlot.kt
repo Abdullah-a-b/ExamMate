@@ -12,7 +12,8 @@ data class ExamSlot(
     val examEnd: String = "",
     val tableType: TableType = TableType.INDIRECT,
     val courseCode: String = "",
-    val courseName: String = ""
+    val courseName: String = "",
+    val sectionNumber: String = ""
 )
 
 enum class TableType(val arabicLabel: String) {

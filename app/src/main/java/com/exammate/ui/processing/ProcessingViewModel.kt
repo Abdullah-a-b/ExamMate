@@ -12,7 +12,8 @@ import com.exammate.domain.matcher.ExamMatcher
 import com.exammate.domain.model.Course
 import com.exammate.domain.model.ExamSlot
 import com.exammate.domain.parser.CourseParser
-import com.exammate.domain.parser.ExamScheduleParser
+import com.exammate.ocr.readExamImage
+import com.exammate.ocr.readExamPage
 import com.exammate.ocr.PdfPageRenderer
 import com.exammate.ocr.TesseractEngine
 import kotlinx.coroutines.Dispatchers
@@ -107,10 +108,11 @@ class ProcessingViewModel(
                     "قراءة صور جدول الاختبارات..."
                 }
                 _progress.value = 0.25f
+                val extractionIssues = mutableListOf<String>()
                 val examResult = if (pdfUriStr != null) {
-                    processPdfExamSchedule(Uri.parse(pdfUriStr))
+                    processPdfExamSchedule(Uri.parse(pdfUriStr), extractionIssues)
                 } else {
-                    processExamImages(examImageUris.map { Uri.parse(it) })
+                    processExamImages(examImageUris.map { Uri.parse(it) }, extractionIssues)
                 }
                 if (examResult.isFailure) {
                     _error.value = examResult.exceptionOrNull()?.message ?: "تعذر قراءة جدول الاختبارات"
@@ -122,17 +124,28 @@ class ProcessingViewModel(
 
                 _statusMessage.value = "حفظ البيانات ومطابقة الاختبارات..."
                 _progress.value = 0.85f
-                repository.saveCourses(courses, scheduleId)
-                repository.saveExamSlots(examSlots, scheduleId)
 
                 val matchResults = ExamMatcher.matchAll(
-                    courses = courses,
-                    examSlots = examSlots,
+                    courses = courses.mapIndexed { i, course -> course.copy(id = i + 1L) },
+                    examSlots = examSlots.mapIndexed { i, slot -> slot.copy(id = i + 1L) },
                     customExclusions = customExclusions,
                     inPersonDuration = inPersonDuration,
                     blendedDuration = blendedDuration
                 )
-                repository.saveExams(matchResults.map { it.exam }, scheduleId)
+                val issueSummary = extractionIssues.takeIf { it.isNotEmpty() }?.let {
+                    "استخراج غير مكتمل (${it.size}). " + it.take(3).joinToString("، ")
+                }
+                if (examSlots.isEmpty() || (issueSummary != null && repository.getCoursesSync(scheduleId).isNotEmpty())) {
+                    _error.value = issueSummary ?: "تعذر استخراج أي صف من جدول الامتحانات"
+                    return@launch
+                }
+                val exams = matchResults.map { result ->
+                    if (issueSummary == null) result.exam else result.exam.copy(
+                        matchStatus = com.exammate.domain.model.MatchStatus.NEEDS_REVIEW,
+                        notes = issueSummary + " — " + result.reason
+                    )
+                }
+                repository.saveImport(scheduleId, courses, examSlots, exams)
 
                 _statusMessage.value = "اكتمل التحليل"
                 _progress.value = 1f
@@ -161,21 +174,20 @@ class ProcessingViewModel(
                 context.contentResolver.openInputStream(uri)?.use { stream ->
                     BitmapFactory.decodeStream(stream)
                 }
-            }.getOrNull() ?: return@forEachIndexed
+            }.getOrNull() ?: error("تعذر فتح صورة المواد رقم ${idx + 1}")
 
             try {
                 val ocrResult = tesseractEngine.recognizeWithBoxes(bitmap, detectSeparators = false)
-                val pageResult = ocrResult.getOrNull()
-                if (pageResult != null) {
-                    val parsed = CourseParser.parseFromOcrResult(
-                        ocr = pageResult,
-                        inPersonDuration = inPersonDuration,
-                        blendedDuration = blendedDuration,
-                        customExclusions = customExclusions,
-                        sourceImageId = (idx + 1).toLong()
-                    )
-                    allCourses.addAll(parsed)
-                }
+                val pageResult = ocrResult.getOrThrow()
+                val parsed = CourseParser.parseFromOcrResult(
+                    ocr = pageResult,
+                    inPersonDuration = inPersonDuration,
+                    blendedDuration = blendedDuration,
+                    customExclusions = customExclusions,
+                    sourceImageId = (idx + 1).toLong()
+                )
+                check(parsed.isNotEmpty()) { "تعذر استخراج المواد من الصورة رقم ${idx + 1}" }
+                allCourses.addAll(parsed)
             } finally {
                 if (!bitmap.isRecycled) {
                     bitmap.recycle()
@@ -186,7 +198,7 @@ class ProcessingViewModel(
     }
 
 
-    private suspend fun processExamImages(imageUris: List<Uri>): Result<List<ExamSlot>> =
+    private suspend fun processExamImages(imageUris: List<Uri>, issues: MutableList<String>): Result<List<ExamSlot>> =
         withContext(Dispatchers.IO) {
             val allSlots = mutableListOf<ExamSlot>()
             try {
@@ -198,23 +210,9 @@ class ProcessingViewModel(
                     _statusMessage.value = "معالجة صورة جدول الاختبارات ${index + 1} من ${imageUris.size}..."
                     _progress.value = 0.25f + (0.55f * (index + 1) / imageUris.size.coerceAtLeast(1))
 
-                    val bitmap = context.contentResolver.openInputStream(uri)?.use { stream ->
-                        BitmapFactory.decodeStream(stream)
-                    } ?: return@withContext Result.failure(
-                        IllegalStateException("تعذر فتح صورة جدول الاختبارات رقم ${index + 1}. جرّب اختيار صورة أخرى.")
-                    )
-
-                    try {
-                        val ocrResult = tesseractEngine.recognizeWithBoxes(bitmap, detectSeparators = true)
-                        val pageResult = ocrResult.getOrElse { error ->
-                            return@withContext Result.failure(
-                                IllegalStateException("تعذرت قراءة صورة جدول الاختبارات رقم ${index + 1}: ${error.localizedMessage}", error)
-                            )
-                        }
-                        allSlots.addAll(ExamScheduleParser.parseExamPage(pageResult, index + 1))
-                    } finally {
-                        if (!bitmap.isRecycled) bitmap.recycle()
-                    }
+                    val result = tesseractEngine.readExamImage(context,uri,index+1)
+                    allSlots += result.slots
+                    issues += result.issues
                 }
                 Result.success(allSlots)
             } catch (e: Exception) {
@@ -222,7 +220,7 @@ class ProcessingViewModel(
             }
         }
 
-    private suspend fun processPdfExamSchedule(pdfUri: Uri): Result<List<ExamSlot>> =
+    private suspend fun processPdfExamSchedule(pdfUri: Uri, issues: MutableList<String>): Result<List<ExamSlot>> =
         withContext(Dispatchers.IO) {
             val allSlots = mutableListOf<ExamSlot>()
             val renderResult = PdfPageRenderer.renderPagesSequentially(
@@ -235,9 +233,9 @@ class ProcessingViewModel(
                 _statusMessage.value = "معالجة الصفحة $pageNum من $total..."
                 _progress.value = 0.25f + (0.55f * pageNum / total.coerceAtLeast(1))
 
-                val pageResult = tesseractEngine.recognizeWithBoxes(bitmap, detectSeparators = true).getOrNull()
-                if (pageResult != null) {
-                    allSlots.addAll(ExamScheduleParser.parseExamPage(pageResult, pageNum))
+                tesseractEngine.readExamPage(bitmap, pageNum).let { result ->
+                    allSlots += result.slots
+                    issues += result.issues
                 }
             }
 

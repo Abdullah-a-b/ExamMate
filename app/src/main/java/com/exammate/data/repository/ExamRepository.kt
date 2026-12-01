@@ -30,6 +30,11 @@ class ExamRepository(private val dao: ExamMateDao) {
         dao.deleteSchedule(schedule)
     }
 
+    suspend fun saveImport(scheduleId: Long, courses: List<Course>, slots: List<ExamSlot>, exams: List<Exam>) {
+        dao.replaceImport(scheduleId, courses.map { it.toEntity(scheduleId) },
+            slots.map { it.toEntity(scheduleId) }, exams.map { it.toEntity(scheduleId) })
+    }
+
     suspend fun saveCourses(courses: List<Course>, scheduleId: Long) {
         dao.deleteCoursesBySchedule(scheduleId)
         dao.insertCourses(courses.map { it.toEntity(scheduleId) })
@@ -132,6 +137,7 @@ class ExamRepository(private val dao: ExamMateDao) {
         examDate = examDate,
         examStart = examStart,
         examEnd = examEnd,
+        sectionNumber = sectionNumber,
         tableType = tableType.name,
         courseCode = courseCode,
         courseName = courseName,
@@ -148,6 +154,7 @@ class ExamRepository(private val dao: ExamMateDao) {
         examDate = examDate,
         examStart = examStart,
         examEnd = examEnd,
+        sectionNumber = sectionNumber,
         tableType = runCatching { TableType.valueOf(tableType) }.getOrDefault(TableType.INDIRECT),
         courseCode = courseCode,
         courseName = courseName

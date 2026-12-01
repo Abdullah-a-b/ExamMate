@@ -17,5 +17,6 @@ data class ExamSlotEntity(
     val tableType: String = "INDIRECT",
     val courseCode: String = "",
     val courseName: String = "",
+    @androidx.room.ColumnInfo(defaultValue = "''") val sectionNumber: String = "",
     val scheduleId: Long = 0
 )

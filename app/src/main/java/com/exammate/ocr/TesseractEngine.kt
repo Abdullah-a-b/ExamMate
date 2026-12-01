@@ -22,7 +22,8 @@ data class OcrPageResult(
     val words: List<OcrWord>,
     val imageWidth: Int,
     val imageHeight: Int,
-    val separatorYs: List<Int> = emptyList()
+    val separatorYs: List<Int> = emptyList(),
+    val tableRows: List<Map<String, String>> = emptyList()
 )
 
 /**
@@ -90,6 +91,42 @@ class TesseractEngine(private val context: Context) {
 
             val processed = ImagePreprocessor.preprocessForOcr(bitmap)
             try {
+                if (detectSeparators) {
+                    val arabic = TessBaseAPI()
+                    val english = TessBaseAPI()
+                    val sourceReader = TessBaseAPI()
+                    val tableRows = try {
+                        val best = File(availability.dataPath, "tessdata/ara_best.traineddata")
+                        copyAssetIfExists("tessdata/ara_best.traineddata", best)
+                        check(arabic.init(availability.dataPath, if (availability.hasArabic) "ara" else "eng"))
+                        check(sourceReader.init(availability.dataPath, if (best.exists()) "ara_best" else availability.languageString))
+                        sourceReader.pageSegMode = TessBaseAPI.PageSegMode.PSM_SINGLE_BLOCK
+                        sourceReader.setImage(bitmap)
+                        check(english.init(availability.dataPath, if (availability.hasEnglish) "eng" else "ara"))
+                        arabic.pageSegMode = TessBaseAPI.PageSegMode.PSM_RAW_LINE
+                        english.pageSegMode = TessBaseAPI.PageSegMode.PSM_SINGLE_LINE
+                        RuledTables.extract(bitmap, { bounds ->
+                            val stripHeight = minOf(bounds.height(), maxOf(42,bounds.width()/4))
+                            sourceReader.setRectangle(bounds.left+3,bounds.centerY()-stripHeight/2,
+                                (bounds.width()-6).coerceAtLeast(1),stripHeight)
+                            sourceReader.utF8Text.orEmpty()
+                        }) { cell, numeric ->
+                            val reader = if (numeric) english else arabic
+                            reader.pageSegMode = if (numeric) TessBaseAPI.PageSegMode.PSM_SINGLE_LINE else TessBaseAPI.PageSegMode.PSM_RAW_LINE
+                            reader.setImage(cell)
+                            reader.utF8Text.orEmpty()
+                        }
+                    } finally {
+                        arabic.recycle()
+                        english.recycle()
+                        sourceReader.recycle()
+                    }
+                    if (tableRows.isNotEmpty()) return Result.success(
+                        OcrPageResult("", emptyList(), bitmap.width, bitmap.height, tableRows = tableRows)
+                    )
+                    tess.setVariable("tessedit_char_whitelist", "")
+                    tess.pageSegMode = TessBaseAPI.PageSegMode.PSM_AUTO
+                }
                 tess.setImage(processed)
                 val fullText = tess.utF8Text ?: ""
                 val words = mutableListOf<OcrWord>()
@@ -141,14 +178,21 @@ class TesseractEngine(private val context: Context) {
     }
 
     private fun copyAssetIfExists(assetPath: String, destFile: File) {
-        if (destFile.exists()) return
-        try {
-            context.assets.open(assetPath).use { input ->
-                destFile.outputStream().use { output ->
-                    input.copyTo(output)
+        synchronized(assetLock) {
+            if (destFile.isFile && destFile.length() > 0) return
+            val temp = File.createTempFile("language-", ".tmp", destFile.parentFile)
+            try {
+                context.assets.open(assetPath).use { input ->
+                    temp.outputStream().use { output -> input.copyTo(output) }
                 }
+                check(temp.length() > 0 && temp.renameTo(destFile)) { "تعذر تثبيت ملف اللغة $assetPath" }
+            } catch (_: java.io.FileNotFoundException) {
+                // A build may include only one recognition language.
+            } finally {
+                temp.delete()
             }
-        } catch (_: Exception) {
         }
     }
+
+    private companion object { val assetLock = Any() }
 }

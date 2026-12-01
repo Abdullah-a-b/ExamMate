@@ -18,19 +18,21 @@ object ExamScheduleParser {
     private val timePattern = Regex("\\d{1,2}:\\d{2}")
 
     fun parseExamPage(ocr: OcrPageResult, pageNumber: Int): List<ExamSlot> {
+        if (ocr.tableRows.isNotEmpty()) return ocr.tableRows.mapIndexed { index, row ->
+            requireNotNull(ScheduleGrid.slot(row, pageNumber)) {
+                "تعذر استخراج التاريخ أو الفترة أو بيانات المادة في الصفحة $pageNumber، الصف ${index + 1}"
+            }
+        }
         if (ocr.words.isEmpty()) {
             return parseExamPage(ocr.fullText, pageNumber)
         }
 
-        // Ignore top header band (top ~12% of page) so academic year "2027/2026" is never treated as exam date
-        val headerCutoff = (ocr.imageHeight * 0.12f).toInt()
-        val bodyWords = ocr.words.filter { it.centerY > headerCutoff }
-        if (bodyWords.isEmpty()) return emptyList()
+        val bodyWords = ocr.words
 
         // Build vertical block bounds from detected gray separators (or fallback to full body)
-        val sepYs = ocr.separatorYs.filter { it > headerCutoff }.sorted()
+        val sepYs = ocr.separatorYs.filter { it > 0 }.sorted()
         val bounds = mutableListOf<IntRange>()
-        var prevY = headerCutoff
+        var prevY = 0
         for (sep in sepYs) {
             if (sep - prevY > 40) {
                 bounds.add(prevY..sep)
@@ -41,7 +43,7 @@ object ExamScheduleParser {
             bounds.add(prevY..ocr.imageHeight)
         }
         if (bounds.isEmpty()) {
-            bounds.add(headerCutoff..ocr.imageHeight)
+            bounds.add(0..ocr.imageHeight)
         }
 
         val allSlots = mutableListOf<ExamSlot>()
@@ -210,6 +212,7 @@ object ExamScheduleParser {
      * Text-only fallback parser when bounding boxes are unavailable.
      */
     fun parseExamPage(ocrText: String, pageNumber: Int): List<ExamSlot> {
+        if ("<table" in ocrText.lowercase()) return ScheduleGrid.parseHtml(ocrText, pageNumber)
         val lines = ocrText.lines().map { it.trim() }.filter { it.isNotBlank() }
         if (lines.isEmpty()) return emptyList()
 

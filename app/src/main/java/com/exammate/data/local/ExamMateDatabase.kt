@@ -8,32 +8,40 @@ import com.exammate.data.local.dao.ExamMateDao
 import com.exammate.data.local.entity.*
 
 @Database(
-    entities = [
-        ScheduleEntity::class,
-        CourseEntity::class,
-        ExamSlotEntity::class,
-        ExamEntity::class
-    ],
-    version = 1,
-    exportSchema = false
+    entities =
+        [ScheduleEntity::class, CourseEntity::class, ExamSlotEntity::class, ExamEntity::class],
+    version = 2,
+    exportSchema = false,
 )
 abstract class ExamMateDatabase : RoomDatabase() {
     abstract fun examMateDao(): ExamMateDao
 
     companion object {
-        @Volatile
-        private var INSTANCE: ExamMateDatabase? = null
+        val migration1To2 =
+            object : androidx.room.migration.Migration(1, 2) {
+                override fun migrate(db: androidx.sqlite.db.SupportSQLiteDatabase) {
+                    db.execSQL(
+                        "ALTER TABLE exam_slots ADD COLUMN sectionNumber TEXT NOT NULL DEFAULT ''"
+                    )
+                }
+            }
+
+        @Volatile private var INSTANCE: ExamMateDatabase? = null
 
         fun getInstance(context: Context): ExamMateDatabase {
-            return INSTANCE ?: synchronized(this) {
-                val instance = Room.databaseBuilder(
-                    context.applicationContext,
-                    ExamMateDatabase::class.java,
-                    "exammate_database"
-                ).build()
-                INSTANCE = instance
-                instance
-            }
+            return INSTANCE
+                ?: synchronized(this) {
+                    val instance =
+                        Room.databaseBuilder(
+                                context.applicationContext,
+                                ExamMateDatabase::class.java,
+                                "exammate_database",
+                            )
+                            .addMigrations(migration1To2)
+                            .build()
+                    INSTANCE = instance
+                    instance
+                }
         }
     }
 }

@@ -41,7 +41,7 @@ object ExamMatcher {
                 blendedDuration = blendedDuration
             )
 
-            val codeKey = course.courseCodeNormalized
+            val codeKey = NormalizationUtils.normalizeCourseCode(course.courseCodeRaw.ifBlank { course.courseCodeNormalized })
             if (codeKey.isBlank()) {
                 perCourseResults.add(result)
                 continue
@@ -60,7 +60,7 @@ object ExamMatcher {
 
         val allResults = perCourseResults + seenCodes.values
 
-        return allResults.sortedWith(
+        return allResults.filter { it.status != MatchStatus.EXCLUDED }.sortedWith(
             compareBy(
                 { if (it.exam.examDate.isBlank()) 1 else 0 },
                 { it.exam.examDate },
@@ -76,7 +76,7 @@ object ExamMatcher {
         inPersonDuration: Int,
         blendedDuration: Int
     ): MatchResult {
-        if (course.excluded || CourseParser.isExcluded(course.courseName, customExclusions)) {
+        if (NormalizationUtils.normalizeCourseCode(course.courseCodeRaw) in setOf("072144800", "72144800") || course.excluded || CourseParser.isExcluded(course.courseName, customExclusions)) {
             return MatchResult(
                 exam = Exam(
                     courseId = course.id,
@@ -91,36 +91,16 @@ object ExamMatcher {
             )
         }
 
-        val directResult = tryDirectMatch(course, examSlots)
-        val indirectResult = tryIndirectMatch(course, examSlots, inPersonDuration, blendedDuration)
+        tryDirectMatch(course, examSlots)?.let { return it }
+        tryIndirectMatch(course, examSlots, inPersonDuration, blendedDuration)?.let { return it }
 
-        // Check for direct vs indirect conflict (rule 8.5)
-        if (directResult != null && directResult.status == MatchStatus.MATCHED) {
-            if (indirectResult != null && indirectResult.status == MatchStatus.MATCHED) {
-                val sameExam = directResult.exam.examDate == indirectResult.exam.examDate &&
-                    directResult.exam.examStart == indirectResult.exam.examStart
-                if (!sameExam) {
-                    val combinedCandidates = directResult.candidates + indirectResult.candidates
-                    return MatchResult(
-                        exam = directResult.exam.copy(
-                            matchStatus = MatchStatus.NEEDS_REVIEW,
-                            notes = "تعارض بين الجدول الموحد وجدول الأيام (${directResult.exam.examDate} مقابل ${indirectResult.exam.examDate})"
-                        ),
-                        status = MatchStatus.NEEDS_REVIEW,
-                        candidates = combinedCandidates,
-                        reason = "تعارض بين الجدول الموحد وجدول الأيام"
-                    )
-                }
-            }
-            return directResult
-        }
-
-        if (directResult != null && directResult.status == MatchStatus.NEEDS_REVIEW) {
-            return directResult
-        }
-
-        if (indirectResult != null) {
-            return indirectResult
+        if (NormalizationUtils.normalizeDays(course.days).isEmpty() ||
+            NormalizationUtils.parseTimeToMinutes(course.lectureStart) == null ||
+            course.deliveryMode == DeliveryMode.UNKNOWN) {
+            val reason = "بيانات المحاضرة غير مكتملة؛ راجع استخراج جدول التسجيل"
+            return MatchResult(Exam(courseId = course.id, courseName = course.courseName,
+                courseCode = course.courseCodeRaw, matchStatus = MatchStatus.NEEDS_REVIEW, notes = reason),
+                MatchStatus.NEEDS_REVIEW, reason = reason)
         }
 
         return MatchResult(
@@ -168,11 +148,13 @@ object ExamMatcher {
         if (directSlots.isEmpty()) return null
 
         // 1. Primary key: normalized course code
-        if (course.courseCodeNormalized.isNotBlank()) {
-            val codeMatches = directSlots.filter { slot ->
+        val registered = NormalizationUtils.normalizeCourseCode(course.courseCodeRaw.ifBlank { course.courseCodeNormalized })
+        if (registered.isNotBlank()) {
+            val exact = directSlots.filter { NormalizationUtils.normalizeCourseCode(it.courseCode) == registered }
+            val codeMatches = exact.ifEmpty { directSlots.filter { slot ->
                 val slotCode = NormalizationUtils.normalizeCourseCode(slot.courseCode)
-                slotCode.isNotBlank() && slotCode == course.courseCodeNormalized
-            }
+                registered.length == 9 && registered.startsWith("0") && registered.drop(1) == slotCode
+            } }
 
             if (codeMatches.size == 1) {
                 return MatchResult(
@@ -199,40 +181,21 @@ object ExamMatcher {
             }
         }
 
-        // 2. Fallback: normalized course name (only if unique)
-        val normalizedCourseName = NormalizationUtils.normalizeCourseName(course.courseName)
-        if (normalizedCourseName.isNotBlank()) {
-            val nameMatches = directSlots.filter { slot ->
-                val slotName = NormalizationUtils.normalizeCourseName(slot.courseName)
-                slotName.isNotBlank() &&
-                    (slotName == normalizedCourseName ||
-                        slotName.contains(normalizedCourseName) ||
-                        normalizedCourseName.contains(slotName))
-            }
-
-            if (nameMatches.size == 1) {
-                return MatchResult(
-                    exam = createExamFromSlot(course, nameMatches[0], MatchMethod.DIRECT_BY_NAME, MatchStatus.MATCHED),
-                    status = MatchStatus.MATCHED,
-                    candidates = nameMatches,
-                    reason = "مطابقة مباشرة باسم المادة (صفحة ${nameMatches[0].timetablePage})"
-                )
-            }
-
-            if (nameMatches.size > 1) {
-                return MatchResult(
-                    exam = createExamFromSlot(
-                        course,
-                        nameMatches[0],
-                        MatchMethod.DIRECT_BY_NAME,
-                        MatchStatus.NEEDS_REVIEW,
-                        notes = "وُجد ${nameMatches.size} صفوف مطابقة لاسم المادة"
-                    ),
-                    status = MatchStatus.NEEDS_REVIEW,
-                    candidates = nameMatches,
-                    reason = "أكثر من تطابق لاسم المادة"
-                )
-            }
+        val name = NormalizationUtils.normalizeCourseName(course.courseName).filter { it.isLetterOrDigit() }
+        val section = NormalizationUtils.normalizeDigits(course.sectionNumber).trim()
+        val sections = directSlots.filter {
+            it.sectionNumber.isNotBlank() && NormalizationUtils.normalizeCourseName(it.courseName).filter { c -> c.isLetterOrDigit() } == name
+        }
+        if (sections.isNotEmpty()) {
+            val candidates = sections.filter { it.sectionNumber == section }
+            val slot = candidates.singleOrNull()
+            if (slot != null) return MatchResult(
+                createExamFromSlot(course, slot, MatchMethod.DIRECT_BY_NAME, MatchStatus.MATCHED),
+                MatchStatus.MATCHED, candidates
+            )
+            return MatchResult(Exam(courseId = course.id, courseName = course.courseName,
+                courseCode = course.courseCodeRaw, matchStatus = MatchStatus.NEEDS_REVIEW),
+                MatchStatus.NEEDS_REVIEW, sections, "تحقق من رقم الشعبة")
         }
 
         return null

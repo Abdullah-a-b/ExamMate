@@ -25,14 +25,12 @@ object NormalizationUtils {
      * Normalize a course code for comparison:
      * - Convert Arabic/Hindi digits to Western 0-9
      * - Remove spaces, dashes, and non-digit characters
-     * - Strip leading zeros (keeping "0" if all zeros)
+     * - Preserve leading zeros in identifiers
      */
     fun normalizeCourseCode(raw: String): String {
         val westernDigits = normalizeDigits(raw)
         val digitsOnly = westernDigits.filter { it.isDigit() }
-        if (digitsOnly.isEmpty()) return ""
-        val trimmed = digitsOnly.trimStart('0')
-        return trimmed.ifEmpty { "0" }
+        return digitsOnly
     }
 
     /**
@@ -142,7 +140,13 @@ object NormalizationUtils {
         val cleaned = normalizeCourseName(dayGroupStr)
             .replace(Regex("\\s+و\\s+"), " ")
             .replace(Regex("\\s+و(?=ال)"), " ")
-        return normalizeDays(cleaned)
+        // Resolve common dotted-letter substitutions only inside complete weekday names.
+        val weekdays = listOf("السبت","الاحد","الاثنين","الثلاثاء","الاربعاء","الخميس","الجمعه")
+        fun outline(word: String) = word.replace('ذ','د').replace('ث','ت')
+        val tokens = cleaned.split(Regex("[^ء-ي]+")).map { token ->
+            weekdays.singleOrNull { outline(it) == outline(token) } ?: token
+        }
+        return normalizeDays(tokens.joinToString(" "))
     }
 
     /**
