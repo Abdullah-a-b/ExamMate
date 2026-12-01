@@ -20,6 +20,35 @@ class RegistrationFixtureTest {
         )
 
     @Test
+    fun readsWrappedTitleAfterJpegCompression() {
+        val test = InstrumentationRegistry.getInstrumentation()
+        val assets = test.context.assets
+        assumeTrue("registration-local.jpg" in assets.list("").orEmpty())
+        val source = assets.open("registration-local.jpg").use { BitmapFactory.decodeStream(it) }
+        val resized = android.graphics.Bitmap.createScaledBitmap(source, 1198, 855, true)
+        source.recycle()
+        val bytes =
+            java.io.ByteArrayOutputStream().use {
+                resized.compress(android.graphics.Bitmap.CompressFormat.JPEG, 85, it)
+                it.toByteArray()
+            }
+        resized.recycle()
+        val jpeg = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+        val page =
+            try {
+                TesseractEngine(test.targetContext).recognizeRegistration(jpeg).getOrThrow()
+            } finally {
+                jpeg.recycle()
+            }
+        val courses = CourseParser.parseFromOcrResult(page)
+        for (code in listOf("072143900", "075035200")) assertEquals(
+            code,
+            expectedNames[code],
+            courses.first { it.courseCodeRaw == code }.courseName,
+        )
+    }
+
+    @Test
     fun readsFullNamesAtBothImageSizes() {
         val test = InstrumentationRegistry.getInstrumentation()
         val assets = test.context.assets

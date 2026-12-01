@@ -167,4 +167,7 @@ class ScheduleGridTest {
             for (field in listOf("أيام","البداية","التدريس")) assertTrue(field in result.reason)
         }
     }
+    @Test fun correctsDuplicatedLetterInPrintedWord() {
+        assertEquals("الذكاء الاصطناعي", com.exammate.domain.parser.CourseParser.cleanPrintedName("الذكاء الاصططناعي"))
+    }
 }

@@ -183,7 +183,7 @@ internal object RegistrationGrid {
                 if (lines.isEmpty() || yy - lines.last().last > 4) lines.add(yy..yy)
                 else lines[lines.lastIndex] = lines.last().first..yy
             }
-            val name =
+            val maskedName =
                 lines
                     .filter { it.count() > 2 }
                     .joinToString(" ") { ink ->
@@ -200,6 +200,49 @@ internal object RegistrationGrid {
                     }
                     .replace(Regex("""\s+"""), " ")
                     .trim()
+            // A badge mask can cover part of a wrapped title when JPEG colour bleeds
+            // into the neighbouring line. Read the unmasked cell independently.
+            val name =
+                if (maskedName.trim().split(Regex("""\s+""")).size <= 1) {
+                    val words = read(nameCell, cutoff = 0).split(Regex("""\s+"""))
+                    val candidate =
+                        words
+                            .filter { NormalizationUtils.detectDeliveryMode(it) == "UNKNOWN" }
+                            .joinToString(" ")
+                            .trim()
+                    val suffix =
+                        com.exammate.domain.parser.CourseParser.cleanPrintedName(maskedName)
+                    val full = com.exammate.domain.parser.CourseParser.cleanPrintedName(candidate)
+                    if (suffix.isNotBlank() && full.endsWith(" $suffix")) full
+                    else {
+                        // A wrapped line above the badge belongs to the same registration cell.
+                        val lastLine = lines.lastOrNull { it.count() > 2 }
+                        val upperBottom = lastLine?.first?.minus(3) ?: nameCell.top
+                        val upperInk =
+                            (nameCell.top until upperBottom).filter { yy ->
+                                (nameCell.left until nameCell.right).count { gray(it, yy) < 110 } >=
+                                    3
+                            }
+                        if (suffix.isEmpty() || upperInk.size < 5) maskedName
+                        else {
+                            val upper =
+                                Rect(
+                                    nameCell.left,
+                                    maxOf(nameCell.top, upperInk.first() - 3),
+                                    nameCell.right,
+                                    minOf(upperBottom, upperInk.last() + 4),
+                                )
+                            val prefix = read(upper, cutoff = 0, line = true).trim()
+                            if (
+                                prefix.count(Char::isLetter) >= 4 &&
+                                    prefix !in maskedName &&
+                                    NormalizationUtils.detectDeliveryMode(prefix) == "UNKNOWN"
+                            )
+                                "$prefix $maskedName"
+                            else maskedName
+                        }
+                    }
+                } else maskedName
             val d = cell(daysCol)
             val xs =
                 (d.left until d.right).filter { x ->
