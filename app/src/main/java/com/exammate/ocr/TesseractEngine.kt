@@ -62,6 +62,19 @@ class TesseractEngine(private val context: Context) {
         )
     }
 
+    fun recognizeRegistration(bitmap: Bitmap): Result<OcrPageResult> {
+        val availability = checkAvailability()
+        val reader = TessBaseAPI()
+        val rows = try {
+            val best = File(availability.dataPath, "tessdata/ara_best.traineddata")
+            copyAssetIfExists("tessdata/ara_best.traineddata", best)
+            if (reader.init(availability.dataPath, if (best.exists()) "ara_best" else "ara"))
+                RegistrationGrid.read(bitmap, reader) else emptyList()
+        } catch (_: RuntimeException) { emptyList() } finally { reader.recycle() }
+        return if (rows.isEmpty()) recognizeWithBoxes(bitmap)
+            else Result.success(OcrPageResult("", emptyList(), bitmap.width, bitmap.height, tableRows=rows))
+    }
+
     fun recognizeText(bitmap: Bitmap): Result<String> {
         return recognizeWithBoxes(bitmap).map { it.fullText }
     }

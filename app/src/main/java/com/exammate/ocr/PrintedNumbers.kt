@@ -20,6 +20,8 @@ internal class PrintedNumbers(photo: Bitmap) {
                 .mapNotNull { e -> e.boundingBox?.let { it to e.text } }
         }
 
+    fun positions(): List<Pair<Rect,String>> = words
+
     fun inside(bounds: Rect): String =
         words
             .filter { (box, _) -> bounds.contains(box.centerX(), box.centerY()) }

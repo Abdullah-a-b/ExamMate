@@ -1,0 +1,256 @@
+package com.exammate.ocr
+
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.Rect
+import com.exammate.util.NormalizationUtils
+import com.googlecode.tesseract.android.TessBaseAPI
+
+/** Detect persistent column rules and read registration cells at their native positions. */
+internal object RegistrationGrid {
+    // Binary shapes of isolated Arabic weekday initials in the printed portal font.
+    // Compare each glyph separately and reject unfamiliar shapes rather than inferring a day pair.
+    private val glyphs =
+        mapOf(
+                "ن" to
+                    "00001110000/00000000010/00000000011/00000000011/00000000011/01000000011/11100000011/11100000011/11100000011/11000000011/11000000011/11100000111/11100000111/01111111110/00111111100",
+                "س" to
+                    "000000000000001100011/000000000110001100011/000000000110001100011/011000000110001100011/011000000110001100011/111000000110001100011/111000000110011100111/111000000111111111111/111000000111111111111/111000000110000000000/011000001110000000000/011111111100000000000/000111111100000000000",
+                "ث" to
+                    "0000001000000/0000011000000/0000111100000/0000111100000/0000000000011/0000000000111/1100000000111/1100000000111/1100000000011/1100000000111/1100000000111/1111000111111/0011111111111",
+                "ح" to
+                    "0011111000/0011111110/0000001110/0000000111/0000000111/0000000011/0000000011/0000000111/0000001111/0011111111/0111000000/1110000000/1110000000/0110000000/0111111100/0011111000",
+            )
+            .mapValues { it.value.split("/") }
+
+    fun read(photo: Bitmap, reader: TessBaseAPI): List<Map<String, String>> {
+        val w = photo.width
+        val h = photo.height
+        if (w < 160 || h < 100) return emptyList()
+        val pixels = IntArray(w * h)
+        photo.getPixels(pixels, 0, w, 0, 0, w, h)
+        fun gray(x: Int, y: Int) = Color.green(pixels[y * w + x])
+        val delta = (w / 320).coerceIn(2, 8)
+        val sample = (h / 180).coerceAtLeast(1)
+        val ys = h / 7 until h - h / 40 step sample
+        val rules = mutableListOf<Int>()
+        for (x in delta until w - delta) {
+            val hits =
+                ys.count { y -> gray(x, y) + 2 < minOf(gray(x - delta, y), gray(x + delta, y)) }
+            if (hits > ys.count() * 0.55) {
+                if (rules.isEmpty() || x - rules.last() > delta) rules.add(x)
+                else rules[rules.lastIndex] = x
+            }
+        }
+        val cols = rules.zipWithNext().filter { (a, b) -> b - a > w / 32 }
+        if (cols.size < 5) return emptyList()
+        val printed = PrintedNumbers(photo)
+        val codeRegex = Regex("""\d{6,10}""")
+        val anchors = printed.positions().filter { codeRegex.matches(it.second) }
+        val codeCol =
+            cols.maxByOrNull { (a, b) -> anchors.count { it.first.centerX() in a..b } }
+                ?: return emptyList()
+        val codes =
+            anchors
+                .filter { it.first.centerX() in codeCol.first..codeCol.second }
+                .sortedBy { it.first.centerY() }
+        if (codes.isEmpty()) return emptyList()
+
+        fun read(
+            rect: Rect,
+            inverse: Boolean = false,
+            cutoff: Int = 180,
+            mask: Rect? = null,
+            line: Boolean = false,
+        ): String {
+            val cropped = Bitmap.createBitmap(rect.width(), rect.height(), Bitmap.Config.ARGB_8888)
+            val data =
+                IntArray(rect.width() * rect.height()) { i ->
+                    val g = gray(rect.left + i % rect.width(), rect.top + i / rect.width())
+                    if (cutoff == 0) {
+                        val v =
+                            if (
+                                mask?.contains(
+                                    rect.left + i % rect.width(),
+                                    rect.top + i / rect.width(),
+                                ) == true
+                            )
+                                255
+                            else g
+                        return@IntArray Color.rgb(v, v, v)
+                    }
+                    if (
+                        mask?.contains(rect.left + i % rect.width(), rect.top + i / rect.width()) !=
+                            true && (if (inverse) g > cutoff else g < cutoff)
+                    )
+                        Color.BLACK
+                    else Color.WHITE
+                }
+            cropped.setPixels(data, 0, rect.width(), 0, 0, rect.width(), rect.height())
+            val scaled =
+                Bitmap.createScaledBitmap(cropped, cropped.width * 3, cropped.height * 3, true)
+            try {
+                reader.pageSegMode =
+                    if (line) TessBaseAPI.PageSegMode.PSM_SINGLE_LINE
+                    else TessBaseAPI.PageSegMode.PSM_SINGLE_BLOCK
+                reader.setImage(scaled)
+                return reader.utF8Text.orEmpty().trim()
+            } finally {
+                scaled.recycle()
+                cropped.recycle()
+            }
+        }
+        val probe = codeCol.first + delta * 2
+        val dark = (0 until codes.first().first.top).filter { gray(probe, it) < 110 }
+        if (dark.size < 8) return emptyList()
+        val headerTop =
+            dark.last().let { last ->
+                (last downTo 1).firstOrNull { gray(probe, it - 1) >= 110 } ?: 0
+            }
+        val headerBottom = dark.last() + 1
+        val headers =
+            cols.associateWith { (a, b) ->
+                NormalizationUtils.normalizeCourseName(
+                    read(Rect(a + delta, headerTop + 2, b - delta, headerBottom - 2), true, 125)
+                )
+            }
+        val nameCol =
+            headers.keys.singleOrNull { headers.getValue(it).contains("اسم") } ?: return emptyList()
+        val daysCol =
+            headers.keys.singleOrNull { Regex("يام|يوم").containsMatchIn(headers.getValue(it)) }
+                ?: return emptyList()
+        val timeCol =
+            cols.singleOrNull { (a, b) ->
+                printed.positions().any {
+                    it.first.centerY() > headerBottom &&
+                        it.first.centerX() in a..b &&
+                        Regex("""\d{1,2}:\d{2}""").matches(it.second)
+                }
+            } ?: return emptyList()
+        return codes.mapIndexed { i, (box, code) ->
+            val y = box.centerY()
+            val top = if (i == 0) headerBottom else (codes[i - 1].first.centerY() + y) / 2
+            val bottom =
+                if (i == codes.lastIndex) minOf(h, y + (y - top))
+                else (codes[i + 1].first.centerY() + y) / 2
+            fun cell(col: Pair<Int, Int>) =
+                Rect(col.first + delta, top + 2, col.second - delta, bottom - 2)
+            val nameCell = cell(nameCol)
+            // Delivery badges have a tinted background distinct from the white name cell.
+            fun tinted(x: Int, y: Int): Boolean {
+                val c = pixels[y * w + x]
+                return Color.red(c) in 227..249 && Color.blue(c) - Color.red(c) >= 5
+            }
+            val window = (box.height() * 0.85).toInt().coerceAtLeast(6)
+            val points = mutableListOf<Pair<Int, Int>>()
+            for (by in
+                nameCell.top + window / 2 until nameCell.bottom - window / 2 step 2) for (bx in
+                nameCell.left + window / 2 until nameCell.right - window / 2 step 2) {
+                var count = 0
+                var samples = 0
+                for (yy in by - window / 2..by + window / 2 step 2) for (xx in
+                    bx - window / 2..bx + window / 2 step 2) {
+                    samples++
+                    if (tinted(xx, yy)) count++
+                }
+                if (count > samples * 0.82) points.add(bx to by)
+            }
+            val badge =
+                if (points.size < 5) null
+                else
+                    Rect(
+                            points.minOf { it.first } - window / 2,
+                            points.minOf { it.second } - window / 2,
+                            points.maxOf { it.first } + window / 2 + 1,
+                            points.maxOf { it.second } + window / 2 + 1,
+                        )
+                        .apply { intersect(nameCell) }
+            val mode =
+                badge
+                    ?.let { rect ->
+                        sequenceOf(196, 0, 175)
+                            .map { read(rect, cutoff = it, line = true) }
+                            .firstOrNull { NormalizationUtils.detectDeliveryMode(it) != "UNKNOWN" }
+                    }
+                    .orEmpty()
+            val lines = mutableListOf<IntRange>()
+            for (yy in nameCell.top until nameCell.bottom) {
+                val ink =
+                    (nameCell.left until nameCell.right).count { xx ->
+                        badge?.contains(xx, yy) != true && gray(xx, yy) < 135
+                    }
+                if (ink < 2) continue
+                if (lines.isEmpty() || yy - lines.last().last > 4) lines.add(yy..yy)
+                else lines[lines.lastIndex] = lines.last().first..yy
+            }
+            val name =
+                lines
+                    .filter { it.count() > 2 }
+                    .joinToString(" ") { ink ->
+                        val rect =
+                            Rect(
+                                nameCell.left,
+                                maxOf(nameCell.top, ink.first - 3),
+                                nameCell.right,
+                                minOf(nameCell.bottom, ink.last + 4),
+                            )
+                        read(rect, cutoff = 0, mask = badge, line = true)
+                    }
+                    .replace(Regex("""\s+"""), " ")
+                    .trim()
+            val d = cell(daysCol)
+            val xs =
+                (d.left until d.right).filter { x ->
+                    (d.top until d.bottom).any { gray(x, it) < 210 }
+                }
+            val runs = mutableListOf<IntRange>()
+            for (x in xs) if (runs.isEmpty() || x > runs.last().last + 1) runs.add(x..x)
+            else runs[runs.lastIndex] = runs.last().first..x
+            val initials =
+                runs.asReversed().map { run ->
+                    val ink = (d.top until d.bottom).filter { yy -> run.any { gray(it, yy) < 210 } }
+                    val height = ink.last() - ink.first() + 1
+                    val scores =
+                        glyphs
+                            .mapValues { (_, shape) ->
+                                var difference = 0
+                                for (iy in 0 until 20) for (ix in 0 until 20) {
+                                    val sample =
+                                        gray(
+                                            run.first + ix * run.count() / 20,
+                                            ink.first() + iy * height / 20,
+                                        ) < 210
+                                    if (
+                                        sample !=
+                                            (shape[iy * shape.size / 20][
+                                                ix * shape[0].length / 20] == '1')
+                                    )
+                                        difference++
+                                }
+                                difference / 400.0 +
+                                    kotlin.math.abs(
+                                        run.count().toDouble() / height -
+                                            shape[0].length.toDouble() / shape.size
+                                    ) * 0.18
+                            }
+                            .entries
+                            .sortedBy { it.value }
+                    scores
+                        .first()
+                        .takeIf { it.value < 0.32 && scores[1].value - it.value > 0.04 }
+                        ?.key
+                }
+            val day =
+                if (initials.isNotEmpty() && initials.none { it == null })
+                    initials.joinToString(" ")
+                else NormalizationUtils.parseDayGroup(read(d, cutoff = 195)).joinToString(" ")
+            mapOf(
+                "courseCode" to code,
+                "courseName" to name,
+                "days" to day,
+                "lectureStart" to printed.inside(cell(timeCol)),
+                "deliveryMode" to mode,
+            )
+        }
+    }
+}

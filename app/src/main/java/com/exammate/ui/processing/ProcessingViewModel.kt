@@ -185,7 +185,7 @@ class ProcessingViewModel(
             }.getOrNull() ?: error("تعذر فتح صورة المواد رقم ${idx + 1}")
 
             try {
-                val ocrResult = tesseractEngine.recognizeWithBoxes(bitmap, detectSeparators = false)
+                val ocrResult = tesseractEngine.recognizeRegistration(bitmap)
                 val pageResult = ocrResult.getOrThrow()
                 val parsed = CourseParser.parseFromOcrResult(
                     ocr = pageResult,

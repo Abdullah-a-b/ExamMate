@@ -49,6 +49,7 @@ object CourseParser {
         customExclusions: List<String> = emptyList(),
         sourceImageId: Long = 0
     ): List<Course> {
+        if (ocr.tableRows.isNotEmpty()) return parseCourseRows(ocr.tableRows, inPersonDuration, blendedDuration, customExclusions, sourceImageId)
         if (ocr.words.isEmpty()) {
             val fallbackRows = parseFromOcrLines(ocr.fullText.lines())
             return parseCourseRows(fallbackRows, inPersonDuration, blendedDuration, customExclusions, sourceImageId)
