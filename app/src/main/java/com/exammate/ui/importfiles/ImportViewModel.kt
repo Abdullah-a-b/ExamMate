@@ -17,8 +17,15 @@ class ImportViewModel(
     private val context: Context
 ) : ViewModel() {
 
+    // Official exam timetable: either one PDF or multiple images.
     private val _pdfUri = MutableStateFlow<Uri?>(null)
     val pdfUri: StateFlow<Uri?> = _pdfUri
+
+    private val _examImageUris = MutableStateFlow<List<Uri>>(emptyList())
+    val examImageUris: StateFlow<List<Uri>> = _examImageUris
+
+    private val _examImageNames = MutableStateFlow<List<String>>(emptyList())
+    val examImageNames: StateFlow<List<String>> = _examImageNames
 
     private val _imageUris = MutableStateFlow<List<Uri>>(emptyList())
     val imageUris: StateFlow<List<Uri>> = _imageUris
@@ -43,6 +50,8 @@ class ImportViewModel(
 
     fun setPdfUri(uri: Uri) {
         _pdfUri.value = uri
+        _examImageUris.value = emptyList()
+        _examImageNames.value = emptyList()
         _pdfName.value = getFileName(uri)
         val countResult = PdfPageRenderer.getPageCount(context, uri)
         countResult
@@ -56,30 +65,42 @@ class ImportViewModel(
             }
     }
 
+    fun setExamImageUris(uris: List<Uri>) {
+        _pdfUri.value = null
+        _pdfName.value = ""
+        _pdfPageCount.value = 0
+        _pdfError.value = null
+        _examImageUris.value = uris
+        _examImageNames.value = uris.map { getFileName(it) }
+    }
+
     fun setImageUris(uris: List<Uri>) {
         _imageUris.value = uris
         _imageNames.value = uris.map { getFileName(it) }
     }
 
     fun createScheduleAndStartAnalysis() {
-        val pdf = _pdfUri.value ?: return
-        val images = _imageUris.value
-        if (images.isEmpty()) return
+        val pdf = _pdfUri.value
+        val examImages = _examImageUris.value
+        val courseImages = _imageUris.value
+        if ((pdf == null && examImages.isEmpty()) || courseImages.isEmpty()) return
 
         viewModelScope.launch {
             _isCreating.value = true
             try {
                 val scheduleId = repository.createSchedule(
                     name = "جدول الاختبارات",
-                    pdfName = _pdfName.value,
+                    pdfName = if (pdf != null) _pdfName.value else _examImageNames.value.joinToString(", "),
                     imageName = _imageNames.value.joinToString(", "),
-                    pageCount = _pdfPageCount.value
+                    pageCount = if (pdf != null) _pdfPageCount.value else examImages.size
                 )
                 val prefs = context.getSharedPreferences("exam_mate_temp", Context.MODE_PRIVATE)
-                prefs.edit()
-                    .putString("pdf_uri_$scheduleId", pdf.toString())
-                    .putStringSet("image_uris_$scheduleId", images.map { it.toString() }.toSet())
-                    .apply()
+                prefs.edit().apply {
+                    if (pdf != null) putString("exam_pdf_uri_$scheduleId", pdf.toString())
+                    else remove("exam_pdf_uri_$scheduleId")
+                    putString("exam_image_uris_ordered_$scheduleId", examImages.joinToString("\n") { it.toString() })
+                    putString("image_uris_ordered_$scheduleId", courseImages.joinToString("\n") { it.toString() })
+                }.apply()
 
                 _createdScheduleId.value = scheduleId
             } finally {
