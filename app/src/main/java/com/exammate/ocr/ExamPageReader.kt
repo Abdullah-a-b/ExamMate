@@ -21,13 +21,14 @@ fun TesseractEngine.readExamImage(context: Context, uri: Uri, number: Int): Page
     }
 }
 
+internal fun TesseractEngine.isUniversityCover(page: Bitmap): Boolean {
+    val heading = com.exammate.util.NormalizationUtils.normalizeCourseName(recognizeText(page).getOrNull().orEmpty())
+    return ("عمداء" in heading || "الزملاء" in heading || "تحية" in heading || "باحترام" in heading ||
+            "احترام" in heading) && !Regex("""\d{1,2}:\d{2}""").containsMatchIn(heading)
+}
+
 fun TesseractEngine.readExamPage(page: Bitmap, number: Int, universityScan: Boolean = false): PageExtraction {
-    if (universityScan && number == 1) {
-        val heading = com.exammate.util.NormalizationUtils.normalizeCourseName(recognizeText(page).getOrNull().orEmpty())
-        if (("عمداء" in heading || "الزملاء" in heading || "تحية" in heading || "باحترام" in heading ||
-            "احترام" in heading) && !Regex("""\d{1,2}:\d{2}""").containsMatchIn(heading))
-            return PageExtraction(emptyList(),emptyList(),0)
-    }
+    if (universityScan && number == 1 && isUniversityCover(page)) return PageExtraction(emptyList(), emptyList(), 0)
     val bands = mutableListOf<IntRange>()
     var first = -1
     var last = -1

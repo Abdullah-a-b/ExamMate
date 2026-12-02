@@ -13,6 +13,7 @@ import com.exammate.domain.model.Course
 import com.exammate.domain.model.ExamSlot
 import com.exammate.domain.parser.CourseParser
 import com.exammate.ocr.readExamImage
+import com.exammate.ocr.isUniversityCover
 import com.exammate.ocr.readExamPage
 import com.exammate.ocr.PdfPageRenderer
 import com.exammate.ocr.TesseractEngine
@@ -256,6 +257,7 @@ class ProcessingViewModel(
     private suspend fun processPdfExamSchedule(pdfUri: Uri, issues: MutableList<String>): Result<List<ExamSlot>> =
         withContext(Dispatchers.IO) {
             val allSlots = mutableListOf<ExamSlot>()
+            var universityScan = false
             val renderResult = PdfPageRenderer.renderPagesSequentially(
                 context = context,
                 uri = pdfUri,
@@ -266,7 +268,11 @@ class ProcessingViewModel(
                 _statusMessage.value = "معالجة صفحة PDF رقم $pageNum من $total..."
                 _progress.value = 0.25f + (0.55f * pageNum / total.coerceAtLeast(1))
 
-                tesseractEngine.readExamPage(bitmap, pageNum, pdfUri.scheme=="file" && java.io.File(pdfUri.path.orEmpty()).name.startsWith("university-")).let { result ->
+                if (pageNum == 1) {
+                    universityScan = tesseractEngine.isUniversityCover(bitmap)
+                    if (universityScan) return@renderPagesSequentially
+                }
+                tesseractEngine.readExamPage(bitmap, pageNum, universityScan).let { result ->
                     _tables.value += result.tables
                     allSlots += result.slots
                     issues += result.issues

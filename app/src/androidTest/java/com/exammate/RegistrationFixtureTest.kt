@@ -205,12 +205,19 @@ class RegistrationFixtureTest {
     }
 
     @Test
-    fun savesAllMatchesThroughImportScreenWorkflow() =
+    fun savesAllMatchesThroughImportScreenWorkflow() = checkImport(false)
+
+    @Test
+    fun importsOfficialPdfFromDevice() = checkImport(true)
+
+    private fun checkImport(official: Boolean) =
         kotlinx.coroutines.runBlocking {
             val test = InstrumentationRegistry.getInstrumentation()
             val assets = test.context.assets
+            val pdf = if (official) "official-local.pdf" else "exam-fixture.pdf"
+            val photo = if (official) "portal-local.jpg" else "registration-local.jpg"
             assumeTrue(
-                listOf("registration-local.jpg", "exam-fixture.pdf").all {
+                listOf(photo, pdf).all {
                     it in assets.list("").orEmpty()
                 }
             )
@@ -222,13 +229,13 @@ class RegistrationFixtureTest {
             try {
                 for ((key, asset) in
                     mapOf(
-                        "exam_pdf_uri_$id" to "exam-fixture.pdf",
-                        "image_uris_ordered_$id" to "registration-local.jpg",
+                        "exam_pdf_uri_$id" to pdf,
+                        "image_uris_ordered_$id" to photo,
                     )) {
                     val f = java.io.File.createTempFile("fixture", asset.takeLast(4), app.cacheDir)
                     files += f
                     assets.open(asset).use { input -> f.outputStream().use { input.copyTo(it) } }
-                    prefs.edit().putString(key, android.net.Uri.fromFile(f).toString()).commit()
+                    prefs.edit().putString(key, androidx.core.content.FileProvider.getUriForFile(app, app.packageName + ".fileprovider", f).toString()).commit()
                 }
                 val vm =
                     com.exammate.ui.processing.ProcessingViewModel(
@@ -244,15 +251,15 @@ class RegistrationFixtureTest {
                     )
                 }
                 assertNull(vm.error.value)
-                assertEquals(4, vm.totalPages.value)
+                assertEquals(if (official) 8 else 4, vm.totalPages.value)
                 assertEquals(7, vm.tables.value)
                 val exams = repo.getExamsSync(id)
-                assertEquals(5, exams.size)
-                assertEquals(expectedNames, exams.associate { it.courseCode to it.courseName })
+                assertEquals(if (official) 6 else 5, exams.size)
+                if (!official) assertEquals(expectedNames, exams.associate { it.courseCode to it.courseName })
                 assertTrue(
                     exams.all { it.matchStatus == com.exammate.domain.model.MatchStatus.MATCHED }
                 )
-                assertEquals(150, repo.getExamSlots(id).size)
+                assertEquals(if (official) 149 else 150, repo.getExamSlots(id).size)
             } finally {
                 files.forEach { it.delete() }
                 prefs
