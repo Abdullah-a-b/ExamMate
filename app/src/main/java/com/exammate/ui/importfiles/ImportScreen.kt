@@ -50,6 +50,26 @@ fun ImportScreen(
     val isCreating by viewModel.isCreating.collectAsState()
     val scheduleId by viewModel.createdScheduleId.collectAsState()
 
+    val notices by viewModel.notices.collectAsState()
+    notices?.let { published ->
+        AlertDialog(onDismissRequest = viewModel::dismissNotices,
+            title = { Text("جداول الاختبارات المنشورة") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    UniversityTimetable.Kind.entries.forEach { kind ->
+                        Text(kind.label, fontWeight = FontWeight.Bold)
+                        val choices = published.filter { it.kind == kind }
+                        if (choices.isEmpty()) Text("لا يظهر جدول في البوابة حاليًا")
+                        choices.forEach { notice ->
+                            TextButton(onClick = { viewModel.downloadUniversityTimetable(notice) }) { Text(notice.title) }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = viewModel::dismissNotices) { Text("إغلاق") } })
+    }
+
     LaunchedEffect(scheduleId) {
         if (scheduleId > 0) {
             onStartProcessing(scheduleId)
@@ -178,9 +198,9 @@ fun ImportScreen(
                             fontSize = 12.sp
                         )
                     }
-                    OutlinedButton(onClick = viewModel::downloadUniversityTimetable,
+                    OutlinedButton(onClick = viewModel::findUniversityTimetables,
                         enabled = !downloading && !isCreating, modifier = Modifier.fillMaxWidth()) {
-                        Text(if (downloading) "جارٍ تحميل جدول الجامعة…" else "تحميل جدول الميد من موقع الجامعة")
+                        Text(if (downloading) "جارٍ الاتصال ببوابة الجامعة…" else "اختيار جدول الاختبارات من موقع الجامعة")
                     }
                     downloadError?.let { Text(it, color = NotFoundText) }
                     Row(

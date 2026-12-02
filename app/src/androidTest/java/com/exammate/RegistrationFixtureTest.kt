@@ -20,6 +20,20 @@ class RegistrationFixtureTest {
         )
 
     @Test
+    fun editableRegistrationTable() {
+        val test = InstrumentationRegistry.getInstrumentation()
+        val assets = test.context.assets
+        assumeTrue("editable-local.jpg" in assets.list("").orEmpty())
+        val bitmap = assets.open("editable-local.jpg").use { BitmapFactory.decodeStream(it) }
+        val page = try { TesseractEngine(test.targetContext).recognizeRegistration(bitmap).getOrThrow() } finally { bitmap.recycle() }
+        val courses = CourseParser.parseFromOcrResult(page)
+        val expected = mapOf("072133100" to "11:15", "072142500" to "12:40", "072143300" to "10:15",
+            "075026000" to "08:15", "075033500" to "11:15", "075035200" to "12:40")
+        assertEquals(page.tableRows.toString(), expected, courses.associate { it.courseCodeRaw to it.lectureStart })
+        assertTrue(page.tableRows.toString(), courses.all { it.lectureEndCalculated.isNotBlank() && com.exammate.util.NormalizationUtils.normalizeDays(it.days).size == 2 })
+    }
+
+    @Test
     fun fullPortalScreenshot() {
         val test = InstrumentationRegistry.getInstrumentation()
         val assets = test.context.assets
@@ -210,12 +224,15 @@ class RegistrationFixtureTest {
     @Test
     fun importsOfficialPdfFromDevice() = checkImport(true)
 
-    private fun checkImport(official: Boolean) =
+    @Test
+    fun importsEditableTableWithOfficialPdf() = checkImport(true, editable = true)
+
+    private fun checkImport(official: Boolean, editable: Boolean = false) =
         kotlinx.coroutines.runBlocking {
             val test = InstrumentationRegistry.getInstrumentation()
             val assets = test.context.assets
             val pdf = if (official) "official-local.pdf" else "exam-fixture.pdf"
-            val photo = if (official) "portal-local.jpg" else "registration-local.jpg"
+            val photo = if (editable) "editable-local.jpg" else if (official) "portal-local.jpg" else "registration-local.jpg"
             assumeTrue(
                 listOf(photo, pdf).all {
                     it in assets.list("").orEmpty()
@@ -255,6 +272,11 @@ class RegistrationFixtureTest {
                 assertEquals(7, vm.tables.value)
                 val exams = repo.getExamsSync(id)
                 assertEquals(if (official) 6 else 5, exams.size)
+                if (editable) assertEquals(mapOf(
+                    "072133100" to "2026-12-12 11:15 12:15", "072142500" to "2026-12-06 12:40 13:40",
+                    "072143300" to "2026-12-13 10:15 11:15", "075026000" to "2026-12-23 09:00 10:00",
+                    "075033500" to "2026-12-08 11:15 12:15", "075035200" to "2026-12-05 12:40 13:40",
+                ), exams.associate { it.courseCode to "${it.examDate} ${it.examStart} ${it.examEnd}" })
                 if (!official) assertEquals(expectedNames, exams.associate { it.courseCode to it.courseName })
                 assertTrue(
                     exams.all { it.matchStatus == com.exammate.domain.model.MatchStatus.MATCHED }

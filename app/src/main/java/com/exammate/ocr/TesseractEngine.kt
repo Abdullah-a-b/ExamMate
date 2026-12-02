@@ -66,7 +66,7 @@ class TesseractEngine(private val context: Context) {
         val availability = checkAvailability()
         val reader = TessBaseAPI()
         val crop = RegistrationGrid.screenshotTable(bitmap)
-        val numbers = if(crop!=null && availability.hasEnglish) TessBaseAPI() else null
+        val numbers = if(availability.hasEnglish) TessBaseAPI() else null
         val cropHeight = crop?.let { (it.height.toLong()*1280/it.width).toInt() } ?: 0
         val table = if (crop != null && crop.width != 1280 && cropHeight in 100..4096)
             Bitmap.createScaledBitmap(crop,1280,cropHeight,true) else crop ?: bitmap

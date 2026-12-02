@@ -14,6 +14,8 @@ internal object UniversityTimetable {
     private fun open(url: URL): HttpURLConnection {
         require(url.protocol == "https" && (url.host == "philadelphia.edu.jo" || url.host.endsWith(".philadelphia.edu.jo")))
         return (url.openConnection() as HttpURLConnection).apply {
+            useCaches = false
+            setRequestProperty("Cache-Control", "no-cache")
             instanceFollowRedirects = false
             connectTimeout = 15000
             readTimeout = 30000
@@ -35,22 +37,43 @@ internal object UniversityTimetable {
         error("تعذر فتح رابط الجامعة")
     }
 
-    fun download(context: Context): Pair<Uri,String> {
-        val html = fetch(URL(portal)) { it.inputStream.bufferedReader(Charsets.UTF_8).use { r -> r.readText() } }
+    enum class Kind(val label: String) { MID("النصفي"), FINAL("النهائي") }
+    data class Notice(val href: String, val title: String, val kind: Kind)
+
+    fun announcements(): List<Notice> = fetch(URL(portal)) { connection ->
+        connection.inputStream.bufferedReader(Charsets.UTF_8).use { notices(it.readText(), connection.url) }
+    }
+
+    internal fun notices(html: String, base: URL = URL(portal)): List<Notice> {
         val anchors = Regex("""(?is)<a\b[^>]*\bhref\s*=\s*["']([^"']+)["'][^>]*>(.*?)</a>""")
-        val link = anchors.findAll(html).map { match ->
-            Html.fromHtml(match.groupValues[1],0).toString() to Html.fromHtml(match.groupValues[2],0).toString().trim()
-        }.firstOrNull { (href,title) -> href.substringBefore('?').endsWith(".pdf",true) &&
-            "نصف الفصل" in title && "امتحان" in title && "البكال" in title }
-            ?: error("لا يوجد حالياً رابط PDF لجدول الميد في إعلانات بوابة الطالب")
+        return anchors.findAll(html).mapNotNull { match ->
+            val href = Html.fromHtml(match.groupValues[1], 0).toString().trim()
+            val url = runCatching { URL(base, href) }.getOrNull() ?: return@mapNotNull null
+            if (url.protocol != "https" || !(url.host == "philadelphia.edu.jo" || url.host.endsWith(".philadelphia.edu.jo")) ||
+                !url.path.endsWith(".pdf", true)) return@mapNotNull null
+            val title = Html.fromHtml(match.groupValues[2], 0).toString().trim()
+            val normalized = title.replace(Regex("[أإآ]"), "ا").replace(Regex("[ـً-ْ]"), "")
+                .replace(Regex("""\s+"""), " ")
+            if ("جدول" !in normalized && "جداول" !in normalized && "برنامج" !in normalized) return@mapNotNull null
+            if ("امتحان" !in normalized && "اختبار" !in normalized) return@mapNotNull null
+            val kind = when {
+                "نهائي" in normalized || "نهاية الفصل" in normalized -> Kind.FINAL
+                "نصف" in normalized || "منتصف" in normalized -> Kind.MID
+                else -> return@mapNotNull null
+            }
+            Notice(url.toExternalForm(), title, kind)
+        }.distinctBy { it.href to it.kind }.toList()
+    }
+
+    fun download(context: Context, notice: Notice): Pair<Uri,String> {
         val file = File.createTempFile("university-", ".pdf",context.cacheDir)
         try {
-            fetch(URL(URL(portal),link.first.replace(" ","%20")).let { URL(android.net.Uri.encode(it.toString(),":/?=&%+#")) }) { connection ->
+            fetch(URL(notice.href.replace(" ","%20")).let { URL(android.net.Uri.encode(it.toString(),":/?=&%+#")) }) { connection ->
                 connection.inputStream.use { input -> file.outputStream().use { input.copyTo(it) } }
             }
             val uri = Uri.fromFile(file)
             require(PdfPageRenderer.getPageCount(context,uri).getOrThrow()>0)
-            return uri to link.second
+            return uri to notice.title
         } catch (e: Exception) { file.delete(); throw e }
     }
 }

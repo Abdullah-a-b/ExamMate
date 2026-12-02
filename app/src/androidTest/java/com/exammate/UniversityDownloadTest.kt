@@ -8,9 +8,18 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class UniversityDownloadTest {
+    @Test fun discoversBothKindsAfterLinkChanges() {
+        fun page(path: String) = """<a href="mid.pdf">جدول الامتحانات النصفية</a><a href="$path">جدول الاختبارات النهائية</a>"""
+        for (path in listOf("old.pdf", "new.pdf?revision=3")) {
+            val choices = UniversityTimetable.notices(page(path))
+            assertEquals(2, choices.size)
+            assertTrue(choices.single { it.kind == UniversityTimetable.Kind.FINAL }.href.endsWith(path))
+        }
+    }
+
     @Test fun liveDownload() = runBlocking {
         val ctx = InstrumentationRegistry.getInstrumentation().targetContext
-        val (uri,title) = UniversityTimetable.download(ctx)
+        val (uri,title) = UniversityTimetable.download(ctx, UniversityTimetable.announcements().first { it.kind == UniversityTimetable.Kind.MID })
         try {
             val slots = mutableListOf<com.exammate.domain.model.ExamSlot>()
             val engine=TesseractEngine(ctx)

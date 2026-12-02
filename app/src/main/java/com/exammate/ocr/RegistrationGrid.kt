@@ -74,48 +74,6 @@ internal object RegistrationGrid {
             }
         }
         val headerBand = (0 until minOf(h, w / 4)).filter { y -> gray(w / 2, y) < 115 }
-        val portalCols =
-            if (portal && headerBand.size > 5) {
-                val yy = headerBand[headerBand.size / 4]
-                val dark = (0 until w).filter { gray(it, yy) < 125 }
-                if (dark.isEmpty()) emptyList()
-                else {
-                    val left = dark.first()
-                    val span = dark.last() - left
-                    // The portal's nine-column timetable has a shared header template. Refine
-                    // its approximate dividers against the contrast along the actual header.
-                    listOf(0.0, .15, .28, .36, .43, .51, .595, .665, .9, 1.0)
-                        .map { fraction ->
-                            val middle = left + (span * fraction).toInt()
-                            val radius = maxOf(2, span / 38)
-                            if (fraction == 0.0 || fraction == 1.0) middle
-                            else
-                                (middle - radius..middle + radius)
-                                    .filter { it in delta until w - delta }
-                                    .maxBy { x ->
-                                        headerBand.count { y ->
-                                            gray(x, y) >
-                                                (gray(x - delta, y) + gray(x + delta, y)) / 2 + 3
-                                        } - kotlin.math.abs(x - middle).toDouble() / radius
-                                    }
-                        }
-                        .zipWithNext()
-                }
-            } else emptyList()
-        val cols = portalCols.ifEmpty { rules.zipWithNext() }.filter { (a, b) -> b - a > w / 32 }
-        if (cols.size < 5) return emptyList()
-        val printed = PrintedNumbers(photo)
-        val codeRegex = Regex("""\d{6,10}""")
-        val anchors = printed.positions().filter { codeRegex.matches(it.second) }
-        val codeCol =
-            cols.maxByOrNull { (a, b) -> anchors.count { it.first.centerX() in a..b } }
-                ?: return emptyList()
-        val codes =
-            anchors
-                .filter { it.first.centerX() in codeCol.first..codeCol.second }
-                .sortedBy { it.first.centerY() }
-        if (codes.isEmpty()) return emptyList()
-
         fun read(
             rect: Rect,
             inverse: Boolean = false,
@@ -161,6 +119,153 @@ internal object RegistrationGrid {
                 cropped.recycle()
             }
         }
+        fun readDays(d: Rect): String {
+            val xs =
+                (d.left until d.right).filter { x ->
+                    (d.top until d.bottom).any { gray(x, it) < 210 }
+                }
+            val runs = mutableListOf<IntRange>()
+            for (x in xs) if (runs.isEmpty() || x > runs.last().last + 1) runs.add(x..x)
+            else runs[runs.lastIndex] = runs.last().first..x
+            val initials =
+                runs.asReversed().map { run ->
+                    val ink = (d.top until d.bottom).filter { yy -> run.any { gray(it, yy) < 210 } }
+                    val height = ink.last() - ink.first() + 1
+                    val scores =
+                        glyphs
+                            .mapValues { (_, shape) ->
+                                var difference = 0
+                                for (iy in 0 until 20) for (ix in 0 until 20) {
+                                    val sample =
+                                        gray(
+                                            run.first + ix * run.count() / 20,
+                                            ink.first() + iy * height / 20,
+                                        ) < 210
+                                    if (
+                                        sample !=
+                                            (shape[iy * shape.size / 20][
+                                                ix * shape[0].length / 20] == '1')
+                                    )
+                                        difference++
+                                }
+                                difference / 400.0 +
+                                    kotlin.math.abs(
+                                        run.count().toDouble() / height -
+                                            shape[0].length.toDouble() / shape.size
+                                    ) * 0.18
+                            }
+                            .entries
+                            .sortedBy { it.value }
+                    scores
+                        .first()
+                        .takeIf { it.value < 0.32 && scores[1].value - it.value > 0.04 }
+                        ?.key
+                }
+            return if (initials.isNotEmpty() && initials.none { it == null })
+                    initials.joinToString(" ")
+                else NormalizationUtils.parseDayGroup(read(d, cutoff = 195)).joinToString(" ")
+        }
+        // The editable registration table has a subsection selector and eight header cells.
+        if (headerBand.size > 10 && numbers != null) {
+            val y = headerBand[headerBand.size / 5]
+            val edges = mutableListOf<Int>()
+            for (x in delta until w - delta) {
+                if (headerBand.count { yy -> gray(x, yy) > maxOf(gray(x-delta, yy), gray(x+delta, yy)) + 4 } > headerBand.size / 2) {
+                    if (edges.isEmpty() || x - edges.last() > delta) edges.add(x) else edges[edges.lastIndex] = x
+                }
+            }
+            val dark = (0 until w).filter { gray(it,y) < 120 }
+            if (dark.isNotEmpty()) {
+                val dividers = listOf(dark.first()) + edges.filter { it in dark.first()+w/32..dark.last()-w/32 } + dark.last()
+                if (dividers.size == 9) {
+                    val bottom = headerBand.first().let { top ->
+                        (top until h).firstOrNull { (dark.first()..dark.last() step delta).count { x -> gray(x,it) < 120 } < (dark.last()-dark.first()) / (2*delta) } ?: h
+                    }
+                    val lines = mutableListOf(bottom)
+                    for (yy in bottom+4 until h) {
+                        val xs = 0 until w step maxOf(1,w/100)
+                        if (xs.count { gray(it,yy) < 245 } > xs.count() * .8 && yy-lines.last() > 4) lines.add(yy)
+                    }
+                    if (h-lines.last() > w/40) lines.add(h)
+                    val rows = lines.zipWithNext().mapNotNull { (top,end) ->
+                        if (end-top < 12) return@mapNotNull null
+                        fun box(i:Int) = Rect(dividers[i]+2,top+3,dividers[i+1]-1,end-2)
+                        val codeBox = box(7)
+                        val icon = (codeBox.left until codeBox.right).firstOrNull { x ->
+                            (codeBox.top until codeBox.bottom).any { yy -> Color.red(pixels[yy*w+x]) > gray(x,yy)+50 }
+                        }
+                        if (icon != null && icon > codeBox.centerX()) codeBox.right = icon
+                        val code = read(codeBox, cutoff=0,line=true,engine=numbers).filter(Char::isDigit)
+                        if (code.length !in 8..9) return@mapNotNull null
+                        fun readLines(rect: Rect, engine: TessBaseAPI): List<String> {
+                            val bands = mutableListOf<IntRange>()
+                            for (yy in rect.top until rect.bottom) {
+                                if ((rect.left until rect.right).count { gray(it, yy) < 150 } < 2) continue
+                                if (bands.isEmpty() || yy - bands.last().last > maxOf(4, rect.height()/10)) bands.add(yy..yy)
+                                else bands[bands.lastIndex] = bands.last().first..yy
+                            }
+                            return bands.map { band ->
+                                read(Rect(rect.left, maxOf(rect.top,band.first-3), rect.right, minOf(rect.bottom,band.last+4)), cutoff=0, line=true, engine=engine)
+                            }
+                        }
+                        val name = readLines(box(6),reader).joinToString(" ")
+                        val times = Regex("""[0-2]?\d:[0-5]\d""").findAll(readLines(box(3),numbers).joinToString(" ")).map { it.value }.toList()
+                        fun minutes(t:String) = t.substringBefore(':').toInt()*60+t.substringAfter(':').toInt()
+                        val mode = if (times.size == 2) when(minutes(times[1])-minutes(times[0])) {
+                            50 -> "مدمج"
+                            75 -> "وجاهي"
+                            else -> ""
+                        } else ""
+                        mapOf("courseCode" to code, "courseName" to name.substringBefore('/').trim(),
+                            "days" to readDays(box(2)), "lectureStart" to times.firstOrNull().orEmpty(),
+                            "deliveryMode" to mode.ifEmpty { name.substringAfter('/', "") })
+                    }
+                    if (rows.isNotEmpty()) return rows
+                }
+            }
+        }
+        val portalCols =
+            if (portal && headerBand.size > 5) {
+                val yy = headerBand[headerBand.size / 4]
+                val dark = (0 until w).filter { gray(it, yy) < 125 }
+                if (dark.isEmpty()) emptyList()
+                else {
+                    val left = dark.first()
+                    val span = dark.last() - left
+                    // The portal's nine-column timetable has a shared header template. Refine
+                    // its approximate dividers against the contrast along the actual header.
+                    listOf(0.0, .15, .28, .36, .43, .51, .595, .665, .9, 1.0)
+                        .map { fraction ->
+                            val middle = left + (span * fraction).toInt()
+                            val radius = maxOf(2, span / 38)
+                            if (fraction == 0.0 || fraction == 1.0) middle
+                            else
+                                (middle - radius..middle + radius)
+                                    .filter { it in delta until w - delta }
+                                    .maxBy { x ->
+                                        headerBand.count { y ->
+                                            gray(x, y) >
+                                                (gray(x - delta, y) + gray(x + delta, y)) / 2 + 3
+                                        } - kotlin.math.abs(x - middle).toDouble() / radius
+                                    }
+                        }
+                        .zipWithNext()
+                }
+            } else emptyList()
+        val cols = portalCols.ifEmpty { rules.zipWithNext() }.filter { (a, b) -> b - a > w / 32 }
+        if (cols.size < 5) return emptyList()
+        val printed = PrintedNumbers(photo)
+        val codeRegex = Regex("""\d{6,10}""")
+        val anchors = printed.positions().filter { codeRegex.matches(it.second) }
+        val codeCol =
+            cols.maxByOrNull { (a, b) -> anchors.count { it.first.centerX() in a..b } }
+                ?: return emptyList()
+        val codes =
+            anchors
+                .filter { it.first.centerX() in codeCol.first..codeCol.second }
+                .sortedBy { it.first.centerY() }
+        if (codes.isEmpty()) return emptyList()
+
         val probe = codeCol.first + delta * 2
         val dark = (0 until codes.first().first.top).filter { gray(probe, it) < 110 }
         if (dark.size < 8) return emptyList()
@@ -312,52 +417,7 @@ internal object RegistrationGrid {
                         }
                     }
                 } else maskedName
-            val d = cell(daysCol)
-            val xs =
-                (d.left until d.right).filter { x ->
-                    (d.top until d.bottom).any { gray(x, it) < 210 }
-                }
-            val runs = mutableListOf<IntRange>()
-            for (x in xs) if (runs.isEmpty() || x > runs.last().last + 1) runs.add(x..x)
-            else runs[runs.lastIndex] = runs.last().first..x
-            val initials =
-                runs.asReversed().map { run ->
-                    val ink = (d.top until d.bottom).filter { yy -> run.any { gray(it, yy) < 210 } }
-                    val height = ink.last() - ink.first() + 1
-                    val scores =
-                        glyphs
-                            .mapValues { (_, shape) ->
-                                var difference = 0
-                                for (iy in 0 until 20) for (ix in 0 until 20) {
-                                    val sample =
-                                        gray(
-                                            run.first + ix * run.count() / 20,
-                                            ink.first() + iy * height / 20,
-                                        ) < 210
-                                    if (
-                                        sample !=
-                                            (shape[iy * shape.size / 20][
-                                                ix * shape[0].length / 20] == '1')
-                                    )
-                                        difference++
-                                }
-                                difference / 400.0 +
-                                    kotlin.math.abs(
-                                        run.count().toDouble() / height -
-                                            shape[0].length.toDouble() / shape.size
-                                    ) * 0.18
-                            }
-                            .entries
-                            .sortedBy { it.value }
-                    scores
-                        .first()
-                        .takeIf { it.value < 0.32 && scores[1].value - it.value > 0.04 }
-                        ?.key
-                }
-            val day =
-                if (initials.isNotEmpty() && initials.none { it == null })
-                    initials.joinToString(" ")
-                else NormalizationUtils.parseDayGroup(read(d, cutoff = 195)).joinToString(" ")
+            val day = readDays(cell(daysCol))
             fun stripe(col: Pair<Int, Int>) =
                 cell(col).apply {
                     this.top = maxOf(this.top, y - (unit * 10).toInt())

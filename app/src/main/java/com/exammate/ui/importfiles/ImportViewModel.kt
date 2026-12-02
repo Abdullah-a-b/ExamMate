@@ -53,17 +53,32 @@ class ImportViewModel(
     private val _downloadError = MutableStateFlow<String?>(null)
     val downloadError: StateFlow<String?> = _downloadError
 
-    fun downloadUniversityTimetable() {
+    private val _notices = MutableStateFlow<List<UniversityTimetable.Notice>?>(null)
+    internal val notices: StateFlow<List<UniversityTimetable.Notice>?> = _notices
+    fun dismissNotices() { _notices.value = null }
+
+    fun findUniversityTimetables() = universityRequest {
+        _notices.value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            UniversityTimetable.announcements()
+        }
+    }
+
+    internal fun downloadUniversityTimetable(notice: UniversityTimetable.Notice) = universityRequest {
+        dismissNotices()
+        val (uri, title) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            UniversityTimetable.download(context, notice)
+        }
+        setPdfUri(uri)
+        _pdfName.value = title
+    }
+
+    private fun universityRequest(action: suspend () -> Unit) {
         if (_downloading.value) return
         _downloading.value = true
         _downloadError.value = null
         viewModelScope.launch {
             try {
-                val (uri, title) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                    UniversityTimetable.download(context)
-                }
-                setPdfUri(uri)
-                _pdfName.value = title
+                action()
             } catch (e: java.util.concurrent.CancellationException) { throw e }
             catch (e: Exception) {
                 _downloadError.value = "تعذر تحميل جدول الجامعة. " + (e.localizedMessage ?: "تحقق من الاتصال ثم أعد المحاولة.")
