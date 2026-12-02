@@ -179,6 +179,14 @@ class ProcessingViewModel(
         }
     }
 
+    fun discard(navigate: () -> Unit) {
+        cancelProcessing()
+        viewModelScope.launch {
+            repository.discardDraft(scheduleId)
+            navigate()
+        }
+    }
+
     fun cancelProcessing() {
         processingJob?.cancel()
     }

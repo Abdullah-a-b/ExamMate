@@ -4,11 +4,40 @@ import androidx.room.Room
 import androidx.test.platform.app.InstrumentationRegistry
 import com.exammate.data.local.ExamMateDatabase
 import com.exammate.data.local.entity.ExamEntity
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
 
 class ImportStorageTest {
+    @Test fun abandonedDraftStaysHiddenAcrossReopenAndConfirmationSurvivesBack() = runBlocking {
+        val ctx = InstrumentationRegistry.getInstrumentation().targetContext
+        val file = "draft-${java.util.UUID.randomUUID()}.db"
+        fun open() = Room.databaseBuilder(ctx,ExamMateDatabase::class.java,file).build()
+        try {
+            val first = open()
+            val id = try {
+                val db = first
+                val dao=db.examMateDao()
+                val draft=dao.insertSchedule(com.exammate.data.local.entity.ScheduleEntity())
+                assertTrue(dao.getAllSchedules().first().isEmpty())
+                draft
+            } finally { first.close() }
+            val db = open()
+            try {
+                val dao=db.examMateDao()
+                assertTrue(dao.getAllSchedules().first().isEmpty())
+                dao.discardDraft(id)
+                assertNull(dao.getScheduleById(id))
+                val saved=dao.insertSchedule(com.exammate.data.local.entity.ScheduleEntity())
+                dao.confirmReview(saved,emptyList())
+                dao.discardDraft(saved)
+                assertEquals(listOf(saved),dao.getAllSchedules().first().map { it.id })
+            } finally { db.close() }
+        } finally { ctx.deleteDatabase(file) }
+        Unit
+    }
+
     @Test
     fun migrationPreservesExistingRowsAndFailedReplacementRollsBack() = runBlocking {
         val test = InstrumentationRegistry.getInstrumentation()

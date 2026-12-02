@@ -9,6 +9,7 @@ import com.exammate.util.NormalizationUtils
 interface ExamMateDao {
     @Transaction
     suspend fun replaceImport(scheduleId: Long, courses: List<CourseEntity>, slots: List<ExamSlotEntity>, exams: List<ExamEntity>) {
+        checkNotNull(getScheduleById(scheduleId))
         val manual = getExamsByScheduleSync(scheduleId)
             .filter { it.matchMethod == "MANUAL" && it.courseCode.isNotBlank() }
             .groupBy { NormalizationUtils.normalizeCourseCode(it.courseCode) }
@@ -28,10 +29,27 @@ interface ExamMateDao {
         })
     }
 
+    @Transaction
+    suspend fun discardDraft(id: Long) {
+        val draft = getScheduleById(id) ?: return
+        if (draft.isComplete) return
+        deleteExamsBySchedule(id)
+        deleteExamSlotsBySchedule(id)
+        deleteCoursesBySchedule(id)
+        deleteSchedule(draft)
+    }
+
+    @Transaction
+    suspend fun confirmReview(id: Long, changes: List<ExamEntity>) {
+        val schedule = checkNotNull(getScheduleById(id))
+        changes.forEach { updateExam(it) }
+        updateSchedule(schedule.copy(isComplete = true, updatedAt = System.currentTimeMillis()))
+    }
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertSchedule(schedule: ScheduleEntity): Long
 
-    @Query("SELECT * FROM schedules ORDER BY createdAt DESC")
+    @Query("SELECT * FROM schedules WHERE isComplete = 1 ORDER BY createdAt DESC")
     fun getAllSchedules(): Flow<List<ScheduleEntity>>
 
     @Query("SELECT * FROM schedules WHERE id = :id")

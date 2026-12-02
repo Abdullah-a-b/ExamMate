@@ -173,4 +173,7 @@ class ScheduleGridTest {
     @Test fun correctsSpuriousQuoteInsideSoftwareTerm() {
         assertEquals("بناء البرمجيات وتوثيقها", com.exammate.domain.parser.CourseParser.cleanPrintedName("بناء ال«مجيات وتوثيقها"))
     }
+    @Test fun correctsFirstWordOfDatabaseTitle() {
+        assertEquals("أساسيات قواعد البيانات", com.exammate.domain.parser.CourseParser.cleanPrintedName("الساسيات قواعد البيانات"))
+    }
 }

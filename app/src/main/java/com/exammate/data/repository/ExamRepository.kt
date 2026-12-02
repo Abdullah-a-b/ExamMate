@@ -21,6 +21,10 @@ class ExamRepository(private val dao: ExamMateDao) {
 
     fun getAllSchedules(): Flow<List<ScheduleEntity>> = dao.getAllSchedules()
 
+    suspend fun discardDraft(id: Long) = dao.discardDraft(id)
+    suspend fun confirmReview(id: Long, changes: List<Exam>) =
+        dao.confirmReview(id, changes.map { it.toEntity(id) })
+
     suspend fun getSchedule(id: Long) = dao.getScheduleById(id)
 
     suspend fun updateSchedule(schedule: ScheduleEntity) = dao.updateSchedule(schedule)

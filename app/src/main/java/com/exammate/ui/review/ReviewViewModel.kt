@@ -15,26 +15,23 @@ class ReviewViewModel(
     private val scheduleId: Long
 ) : ViewModel() {
 
-    val exams: StateFlow<List<Exam>> = repository.getExams(scheduleId)
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+    private val edits = kotlinx.coroutines.flow.MutableStateFlow<Map<Long, Exam>>(emptyMap())
+    val exams = kotlinx.coroutines.flow.combine(repository.getExams(scheduleId), edits) { rows, changes ->
+        rows.map { changes[it.id] ?: it }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
-    fun updateExam(exam: Exam) {
-        viewModelScope.launch {
-            repository.updateExam(exam, scheduleId)
-        }
-    }
+    fun updateExam(exam: Exam) { edits.value = edits.value + (exam.id to exam) }
 
-    fun markScheduleComplete() {
+    private var leaving = false
+    fun finish(confirm: Boolean, navigate: () -> Unit) {
+        if (leaving) return
+        leaving = true
         viewModelScope.launch {
-            val schedule = repository.getSchedule(scheduleId)
-            if (schedule != null) {
-                repository.updateSchedule(
-                    schedule.copy(
-                        isComplete = true,
-                        updatedAt = System.currentTimeMillis()
-                    )
-                )
-            }
+            try {
+                if (confirm) repository.confirmReview(scheduleId, edits.value.values.toList())
+                else repository.discardDraft(scheduleId)
+                navigate()
+            } finally { leaving = false }
         }
     }
 
