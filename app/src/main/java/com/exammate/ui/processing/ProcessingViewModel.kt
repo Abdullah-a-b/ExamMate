@@ -266,7 +266,7 @@ class ProcessingViewModel(
                 _statusMessage.value = "معالجة صفحة PDF رقم $pageNum من $total..."
                 _progress.value = 0.25f + (0.55f * pageNum / total.coerceAtLeast(1))
 
-                tesseractEngine.readExamPage(bitmap, pageNum).let { result ->
+                tesseractEngine.readExamPage(bitmap, pageNum, pdfUri.scheme=="file" && java.io.File(pdfUri.path.orEmpty()).name.startsWith("university-")).let { result ->
                     _tables.value += result.tables
                     allSlots += result.slots
                     issues += result.issues

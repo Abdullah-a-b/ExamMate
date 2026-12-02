@@ -48,7 +48,31 @@ class ImportViewModel(
     private val _createdScheduleId = MutableStateFlow(0L)
     val createdScheduleId: StateFlow<Long> = _createdScheduleId
 
+    private val _downloading = MutableStateFlow(false)
+    val downloading: StateFlow<Boolean> = _downloading
+    private val _downloadError = MutableStateFlow<String?>(null)
+    val downloadError: StateFlow<String?> = _downloadError
+
+    fun downloadUniversityTimetable() {
+        if (_downloading.value) return
+        _downloading.value = true
+        _downloadError.value = null
+        viewModelScope.launch {
+            try {
+                val (uri, title) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    UniversityTimetable.download(context)
+                }
+                setPdfUri(uri)
+                _pdfName.value = title
+            } catch (e: java.util.concurrent.CancellationException) { throw e }
+            catch (e: Exception) {
+                _downloadError.value = "تعذر تحميل جدول الجامعة. " + (e.localizedMessage ?: "تحقق من الاتصال ثم أعد المحاولة.")
+            } finally { _downloading.value = false }
+        }
+    }
+
     fun setPdfUri(uri: Uri) {
+        _downloadError.value = null
         _pdfUri.value = uri
         _examImageUris.value = emptyList()
         _examImageNames.value = emptyList()
@@ -66,6 +90,7 @@ class ImportViewModel(
     }
 
     fun setExamImageUris(uris: List<Uri>) {
+        _downloadError.value = null
         _pdfUri.value = null
         _pdfName.value = ""
         _pdfPageCount.value = 0

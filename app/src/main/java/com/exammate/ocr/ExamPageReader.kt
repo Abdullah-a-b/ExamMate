@@ -21,7 +21,13 @@ fun TesseractEngine.readExamImage(context: Context, uri: Uri, number: Int): Page
     }
 }
 
-fun TesseractEngine.readExamPage(page: Bitmap, number: Int): PageExtraction {
+fun TesseractEngine.readExamPage(page: Bitmap, number: Int, universityScan: Boolean = false): PageExtraction {
+    if (universityScan && number == 1) {
+        val heading = com.exammate.util.NormalizationUtils.normalizeCourseName(recognizeText(page).getOrNull().orEmpty())
+        if (("عمداء" in heading || "الزملاء" in heading || "تحية" in heading || "باحترام" in heading ||
+            "احترام" in heading) && !Regex("""\d{1,2}:\d{2}""").containsMatchIn(heading))
+            return PageExtraction(emptyList(),emptyList(),0)
+    }
     val bands = mutableListOf<IntRange>()
     var first = -1
     var last = -1
@@ -42,7 +48,7 @@ fun TesseractEngine.readExamPage(page: Bitmap, number: Int): PageExtraction {
         }
     }
     if (first >= 0 && last - first > gap * 2) bands += first..last
-    val regions = bands.ifEmpty { listOf(0 until page.height) }
+    val regions = if (universityScan) listOf(0 until page.height) else bands.ifEmpty { listOf(0 until page.height) }
     val issues = mutableListOf<String>()
     val slots =
         regions.flatMapIndexed { index, range ->

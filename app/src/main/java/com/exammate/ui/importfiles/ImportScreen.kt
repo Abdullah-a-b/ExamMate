@@ -37,6 +37,8 @@ fun ImportScreen(
         factory = ImportViewModel.Factory(app.repository, context)
     )
 
+    val downloading by viewModel.downloading.collectAsState()
+    val downloadError by viewModel.downloadError.collectAsState()
     val pdfUri by viewModel.pdfUri.collectAsState()
     val examImageUris by viewModel.examImageUris.collectAsState()
     val examImageNames by viewModel.examImageNames.collectAsState()
@@ -176,12 +178,18 @@ fun ImportScreen(
                             fontSize = 12.sp
                         )
                     }
+                    OutlinedButton(onClick = viewModel::downloadUniversityTimetable,
+                        enabled = !downloading && !isCreating, modifier = Modifier.fillMaxWidth()) {
+                        Text(if (downloading) "جارٍ تحميل جدول الجامعة…" else "تحميل جدول الميد من موقع الجامعة")
+                    }
+                    downloadError?.let { Text(it, color = NotFoundText) }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         OutlinedButton(
+                            enabled = !downloading,
                             onClick = { pdfLauncher.launch(arrayOf("application/pdf")) },
                             modifier = Modifier.weight(1f)
                         ) {
@@ -190,6 +198,7 @@ fun ImportScreen(
                             Text("اختيار PDF")
                         }
                         OutlinedButton(
+                            enabled = !downloading,
                             onClick = { examImagesLauncher.launch(arrayOf("image/*")) },
                             modifier = Modifier.weight(1f)
                         ) {
@@ -263,7 +272,7 @@ fun ImportScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(56.dp),
-                enabled = (pdfUri != null || examImageUris.isNotEmpty()) && imageUris.isNotEmpty() && pdfError == null && !isCreating,
+                enabled = (pdfUri != null || examImageUris.isNotEmpty()) && imageUris.isNotEmpty() && pdfError == null && !isCreating && !downloading,
                 colors = ButtonDefaults.buttonColors(containerColor = Accent),
                 shape = RoundedCornerShape(12.dp)
             ) {
