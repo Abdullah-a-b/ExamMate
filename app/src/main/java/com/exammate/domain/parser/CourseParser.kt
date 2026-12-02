@@ -118,11 +118,13 @@ object CourseParser {
         "ادالاة" to "إدارة", "الإبرهجيات" to "البرمجيات", "الدمجيات" to "البرمجيات",
         "الورمجيات" to "البرمجيات", "تونيفها" to "توثيقها", "واحقات" to "واجهات", "اساحسات" to "أساسيات", "اساسبات" to "أساسيات",
         "هواعد" to "قواعد", "الإرمجة" to "البرمجة", "توتيقها" to "توثيقها", "توتيق" to "توثيق",
+        "ادارة" to "إدارة", "اساسيات" to "أساسيات",
         "الانجليزية" to "الإنجليزية", "الانجليزيه" to "الإنجليزية",
         "النقائنة" to "النقالة", "النقائة" to "النقالة"
     )
     internal fun cleanPrintedName(text: String): String =
-        Regex("[ء-ي]+").replace(text.trim()) { printedWords[it.value] ?: it.value }
+        text.trim().replace(Regex("""(?<![ء-ي])ال[«»]+مجيات(?![ء-ي])"""), "البرمجيات")
+            .let { title -> Regex("[ء-ي]+").replace(title) { printedWords[it.value] ?: it.value } }
             .replace(Regex("""(?<![ء-ي])و +(?=[ء-ي])"""), "و")
 
     internal fun completeRepeatedNames(rows: List<Course>): List<Course> {

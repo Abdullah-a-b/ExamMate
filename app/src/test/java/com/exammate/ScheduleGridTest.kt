@@ -170,4 +170,7 @@ class ScheduleGridTest {
     @Test fun correctsDuplicatedLetterInPrintedWord() {
         assertEquals("الذكاء الاصطناعي", com.exammate.domain.parser.CourseParser.cleanPrintedName("الذكاء الاصططناعي"))
     }
+    @Test fun correctsSpuriousQuoteInsideSoftwareTerm() {
+        assertEquals("بناء البرمجيات وتوثيقها", com.exammate.domain.parser.CourseParser.cleanPrintedName("بناء ال«مجيات وتوثيقها"))
+    }
 }
