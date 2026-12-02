@@ -19,22 +19,130 @@ class RegistrationFixtureTest {
             "011610800" to "مهارات الاتصال والتواصل (اللغة الإنجليزية 2)",
         )
 
-    @Test fun retriesOnlyTitleWhenPhoneReturnsLastWord() {
+    @Test
+    fun fullPortalScreenshot() {
+        val test = InstrumentationRegistry.getInstrumentation()
+        val assets = test.context.assets
+        assumeTrue(
+            listOf("portal-local.jpg", "exam-fixture.pdf").all { it in assets.list("").orEmpty() }
+        )
+        val bitmap = assets.open("portal-local.jpg").use { BitmapFactory.decodeStream(it) }
+        val page =
+            try {
+                TesseractEngine(test.targetContext).recognizeRegistration(bitmap).getOrThrow()
+            } finally {
+                bitmap.recycle()
+            }
+
+        val courses = CourseParser.parseFromOcrResult(page)
+        assertEquals(
+            setOf("072133100", "072142300", "072142500", "072143900", "075011300", "075026000"),
+            courses.map { it.courseCodeRaw }.toSet(),
+        )
+        val starts =
+            mapOf(
+                "072133100" to "11:15",
+                "072142300" to "14:15",
+                "072142500" to "12:40",
+                "072143900" to "14:15",
+                "075011300" to "08:15",
+                "075026000" to "08:15",
+            )
+        for ((code, start) in starts) {
+            val c = courses.first { it.courseCodeRaw == code }
+            assertEquals(code, start, c.lectureStart)
+            assertEquals(code, 2, com.exammate.util.NormalizationUtils.normalizeDays(c.days).size)
+            assertTrue(code, c.lectureEndCalculated.isNotBlank())
+        }
+
+        val small = assets.open("portal-local.jpg").use { BitmapFactory.decodeStream(it) }
+        val phone = android.graphics.Bitmap.createScaledBitmap(small, 1080, 2412, true)
+        small.recycle()
+        val resizedCourses =
+            try {
+                CourseParser.parseFromOcrResult(
+                    TesseractEngine(test.targetContext).recognizeRegistration(phone).getOrThrow()
+                )
+            } finally {
+                phone.recycle()
+            }
+        fun fields(course: com.exammate.domain.model.Course) =
+            listOf(
+                course.courseCodeRaw,
+                course.lectureStart,
+                course.lectureEndCalculated,
+                course.days,
+                course.deliveryMode.name,
+            )
+        assertEquals(courses.map(::fields), resizedCourses.map(::fields))
+        val src = java.io.File.createTempFile("portal-exams", ".pdf", test.targetContext.cacheDir)
+        try {
+            assets.open("exam-fixture.pdf").use { input ->
+                src.outputStream().use { input.copyTo(it) }
+            }
+            val slots = mutableListOf<com.exammate.domain.model.ExamSlot>()
+            kotlinx.coroutines.runBlocking {
+                val engine = TesseractEngine(test.targetContext)
+                com.exammate.ocr.PdfPageRenderer.renderPagesSequentially(
+                        test.targetContext,
+                        android.net.Uri.fromFile(src),
+                    ) { n, _, photo ->
+                        slots += engine.readExamPage(photo, n).slots
+                    }
+                    .getOrThrow()
+            }
+            val exams = com.exammate.domain.matcher.ExamMatcher.matchAll(courses, slots)
+            assertEquals(6, exams.size)
+            assertTrue(
+                exams.toString(),
+                exams.all { it.status == com.exammate.domain.model.MatchStatus.MATCHED },
+            )
+            val dates = exams.associate { it.exam.courseCode to it.exam.examDate }
+            assertEquals(
+                mapOf(
+                    "072133100" to "2026-12-12",
+                    "072142300" to "2026-12-12",
+                    "072142500" to "2026-12-06",
+                    "072143900" to "2026-12-13",
+                    "075011300" to "2026-12-06",
+                    "075026000" to "2026-12-23",
+                ),
+                dates,
+            )
+        } finally {
+            src.delete()
+        }
+    }
+
+    @Test
+    fun retriesOnlyTitleWhenPhoneReturnsLastWord() {
         val test = InstrumentationRegistry.getInstrumentation()
         val assets = test.context.assets
         assumeTrue("registration-local.jpg" in assets.list("").orEmpty())
         val original = assets.open("registration-local.jpg").use { BitmapFactory.decodeStream(it) }
-        val phone = android.graphics.Bitmap.createScaledBitmap(original,1198,855,true)
+        val phone = android.graphics.Bitmap.createScaledBitmap(original, 1198, 855, true)
         original.recycle()
         val engine = TesseractEngine(test.targetContext)
         try {
-            val partial = mapOf("courseCode" to "072143900", "courseName" to "البرمجيات",
-                "days" to "ح ث", "lectureStart" to "14:15", "deliveryMode" to "مدمج")
-            val rows = engine.recoverRegistrationNames(phone,listOf(partial)) { image ->
-                engine.recognizeRegistration(image).getOrThrow().tableRows
-            }
-            assertEquals(listOf(partial + ("courseName" to expectedNames.getValue("072143900"))),rows)
-        } finally { phone.recycle() }
+            val partial =
+                mapOf(
+                    "courseCode" to "072143900",
+                    "courseName" to "البرمجيات",
+                    "days" to "ح ث",
+                    "lectureStart" to "14:15",
+                    "deliveryMode" to "مدمج",
+                )
+            val rows =
+                engine.recoverRegistrationNames(phone, listOf(partial)) { image ->
+                    engine.recognizeRegistration(image).getOrThrow().tableRows
+                }
+            assertEquals(
+                listOf(partial + ("courseName" to expectedNames.getValue("072143900"))),
+                rows,
+            )
+        } finally {
+            phone.recycle()
+        }
     }
 
     @Test

@@ -23,7 +23,38 @@ internal object RegistrationGrid {
             )
             .mapValues { it.value.split("/") }
 
-    fun read(photo: Bitmap, reader: TessBaseAPI): List<Map<String, String>> {
+    /**
+     * Find header-coloured bands in a full portal screenshot. The actual grid reader validates
+     * column headings and numeric anchors before accepting a band.
+     */
+    fun screenshotTable(photo: Bitmap): Bitmap? {
+        val w = photo.width
+        val h = photo.height
+        val runs = mutableListOf<IntRange>()
+        for (y in 0 until h step 2) {
+            var blue = 0
+            var total = 0
+            for (x in 0 until w step maxOf(1, w / 100)) {
+                val c = photo.getPixel(x, y)
+                if (Color.blue(c) > Color.red(c) + 45 && Color.green(c) < 115) blue++
+                total++
+            }
+            if (blue * 3 < total * 2) continue
+            if (runs.isEmpty() || y - runs.last().last > 4) runs.add(y..y)
+            else runs[runs.lastIndex] = runs.last().first..y
+        }
+        val band =
+            runs.lastOrNull { it.first > h / 8 && it.count() in w / 40..w / 6 } ?: return null
+        val top = maxOf(0, band.first - w / 80)
+        return Bitmap.createBitmap(photo, 0, top, w, h - top)
+    }
+
+    fun read(
+        photo: Bitmap,
+        reader: TessBaseAPI,
+        portal: Boolean = false,
+        numbers: TessBaseAPI? = null,
+    ): List<Map<String, String>> {
         val w = photo.width
         val h = photo.height
         if (w < 160 || h < 100) return emptyList()
@@ -42,7 +73,36 @@ internal object RegistrationGrid {
                 else rules[rules.lastIndex] = x
             }
         }
-        val cols = rules.zipWithNext().filter { (a, b) -> b - a > w / 32 }
+        val headerBand = (0 until minOf(h, w / 4)).filter { y -> gray(w / 2, y) < 115 }
+        val portalCols =
+            if (portal && headerBand.size > 5) {
+                val yy = headerBand[headerBand.size / 4]
+                val dark = (0 until w).filter { gray(it, yy) < 125 }
+                if (dark.isEmpty()) emptyList()
+                else {
+                    val left = dark.first()
+                    val span = dark.last() - left
+                    // The portal's nine-column timetable has a shared header template. Refine
+                    // its approximate dividers against the contrast along the actual header.
+                    listOf(0.0, .15, .28, .36, .43, .51, .595, .665, .9, 1.0)
+                        .map { fraction ->
+                            val middle = left + (span * fraction).toInt()
+                            val radius = maxOf(2, span / 38)
+                            if (fraction == 0.0 || fraction == 1.0) middle
+                            else
+                                (middle - radius..middle + radius)
+                                    .filter { it in delta until w - delta }
+                                    .maxBy { x ->
+                                        headerBand.count { y ->
+                                            gray(x, y) >
+                                                (gray(x - delta, y) + gray(x + delta, y)) / 2 + 3
+                                        } - kotlin.math.abs(x - middle).toDouble() / radius
+                                    }
+                        }
+                        .zipWithNext()
+                }
+            } else emptyList()
+        val cols = portalCols.ifEmpty { rules.zipWithNext() }.filter { (a, b) -> b - a > w / 32 }
         if (cols.size < 5) return emptyList()
         val printed = PrintedNumbers(photo)
         val codeRegex = Regex("""\d{6,10}""")
@@ -62,6 +122,7 @@ internal object RegistrationGrid {
             cutoff: Int = 180,
             mask: Rect? = null,
             line: Boolean = false,
+            engine: TessBaseAPI = reader,
         ): String {
             val cropped = Bitmap.createBitmap(rect.width(), rect.height(), Bitmap.Config.ARGB_8888)
             val data =
@@ -90,11 +151,11 @@ internal object RegistrationGrid {
             val scaled =
                 Bitmap.createScaledBitmap(cropped, cropped.width * 3, cropped.height * 3, true)
             try {
-                reader.pageSegMode =
+                engine.pageSegMode =
                     if (line) TessBaseAPI.PageSegMode.PSM_SINGLE_LINE
                     else TessBaseAPI.PageSegMode.PSM_SINGLE_BLOCK
-                reader.setImage(scaled)
-                return reader.utF8Text.orEmpty().trim()
+                engine.setImage(scaled)
+                return engine.utF8Text.orEmpty().trim()
             } finally {
                 scaled.recycle()
                 cropped.recycle()
@@ -114,10 +175,16 @@ internal object RegistrationGrid {
                     read(Rect(a + delta, headerTop + 2, b - delta, headerBottom - 2), true, 125)
                 )
             }
+        val credits =
+            headers.keys.singleOrNull { "ساع" in headers.getValue(it) }
+                ?: cols.getOrNull(5)?.takeIf { portal && cols.size == 9 }
         val nameCol =
-            headers.keys.singleOrNull { headers.getValue(it).contains("اسم") } ?: return emptyList()
+            headers.keys.singleOrNull { headers.getValue(it).contains("اسم") }
+                ?: cols.getOrNull(7)?.takeIf { portal && cols.size == 9 && codeCol == cols.last() }
+                ?: return emptyList()
         val daysCol =
             headers.keys.singleOrNull { Regex("يام|يوم").containsMatchIn(headers.getValue(it)) }
+                ?: cols.getOrNull(3)?.takeIf { portal && cols.size == 9 && codeCol == cols.last() }
                 ?: return emptyList()
         val timeCol =
             cols.singleOrNull { (a, b) ->
@@ -127,6 +194,8 @@ internal object RegistrationGrid {
                         Regex("""\d{1,2}:\d{2}""").matches(it.second)
                 }
             } ?: return emptyList()
+        val unit = (cols.last().second - cols.first().first) / 518.0
+        val tiny = PortalPrint(::gray, unit)
         return codes.mapIndexed { i, (box, code) ->
             val y = box.centerY()
             val top = if (i == 0) headerBottom else (codes[i - 1].first.centerY() + y) / 2
@@ -289,12 +358,106 @@ internal object RegistrationGrid {
                 if (initials.isNotEmpty() && initials.none { it == null })
                     initials.joinToString(" ")
                 else NormalizationUtils.parseDayGroup(read(d, cutoff = 195)).joinToString(" ")
+            fun stripe(col: Pair<Int, Int>) =
+                cell(col).apply {
+                    this.top = maxOf(this.top, y - (unit * 10).toInt())
+                    this.bottom = minOf(this.bottom, y + (unit * 10).toInt())
+                }
+            fun printedLabel(col: Pair<Int, Int>, choices: Set<String>) =
+                if (portal) tiny.label(stripe(col), choices, 0.58, 0.03) else ""
+            val dayGroup = printedLabel(daysCol, setOf("س ن", "ح ث")).ifEmpty { day }
+            val actualMode =
+                if (portal && mode.isBlank())
+                    tiny.label(nameCell, setOf("مدمج", "وجاهي"), 0.52, 0.035)
+                else mode
+            val hours =
+                credits
+                    ?.let { col ->
+                        printed.inside(cell(col)).trim().ifEmpty {
+                            printedLabel(col, setOf("0", "3"))
+                        }
+                    }
+                    .orEmpty()
+            val latin = printed.inside(cell(timeCol))
+            val clock = Regex("""(?:[01]?\d|2[0-3]):[0-5]\d""")
+            val readings =
+                numbers
+                    ?.let { eng ->
+                        listOf(0, 190, 215).map {
+                            read(stripe(timeCol), cutoff = it, line = true, engine = eng)
+                                .replace(" ", "")
+                        }
+                    }
+                    .orEmpty()
+            val voted =
+                readings
+                    .map {
+                        if (it.matches(Regex("""\d{4}"""))) it.take(2) + ":" + it.takeLast(2)
+                        else it
+                    }
+                    .filter(clock::matches)
+                    .groupingBy { it }
+                    .eachCount()
+                    .maxByOrNull { it.value }
+            val rawTime =
+                if (
+                    voted != null &&
+                        (voted.value >= 2 ||
+                            (latin.matches(Regex("""\d{4}""")) &&
+                                voted.key.replace(":", "") == latin))
+                )
+                    voted.key
+                else latin
+            val time =
+                when {
+                    rawTime.matches(Regex("""\d{1,2}:\d{2}""")) -> rawTime
+                    rawTime.matches(Regex("""\d{4}""")) ->
+                        rawTime.take(2) + ":" + rawTime.takeLast(2)
+                    portal -> {
+                        val center = (timeCol.first + timeCol.second) / 2
+                        val digits =
+                            listOf(-8.0, -3.5, 4.0, 9.0).map { offset ->
+                                val xx = center + (offset * unit).toInt()
+                                val region =
+                                    Rect(
+                                        xx - (5 * unit).toInt(),
+                                        y - (8 * unit).toInt(),
+                                        xx + (5 * unit).toInt(),
+                                        y + (8 * unit).toInt(),
+                                    )
+                                tiny
+                                    .label(
+                                        region,
+                                        setOf("d0", "d1", "d2", "d4", "d5", "d8", "d9"),
+                                        0.57,
+                                        0.015,
+                                    )
+                                    .removePrefix("d")
+                            }
+                        val minute =
+                            Regex("""[:.](\d{2})$""").find(rawTime)?.groupValues?.get(1)
+                                ?: digits.drop(2).joinToString("")
+                        val hour =
+                            digits.take(2).joinToString("").takeIf { it.length == 2 }
+                                ?: voted?.key?.substringBefore(":").orEmpty()
+                        if (
+                            hour.length == 2 &&
+                                minute.length == 2 &&
+                                hour.toInt() in 0..23 &&
+                                minute.toInt() in 0..59
+                        )
+                            "$hour:$minute"
+                        else ""
+                    }
+                    else -> rawTime
+                }
             mapOf(
                 "courseCode" to code,
+                "creditHours" to hours,
                 "courseName" to name,
-                "days" to day,
-                "lectureStart" to printed.inside(cell(timeCol)),
-                "deliveryMode" to mode,
+                "days" to dayGroup,
+                "lectureStart" to time,
+                "deliveryMode" to actualMode,
             )
         }
     }

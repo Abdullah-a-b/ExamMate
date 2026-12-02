@@ -65,16 +65,25 @@ class TesseractEngine(private val context: Context) {
     fun recognizeRegistration(bitmap: Bitmap): Result<OcrPageResult> {
         val availability = checkAvailability()
         val reader = TessBaseAPI()
+        val crop = RegistrationGrid.screenshotTable(bitmap)
+        val numbers = if(crop!=null && availability.hasEnglish) TessBaseAPI() else null
+        val cropHeight = crop?.let { (it.height.toLong()*1280/it.width).toInt() } ?: 0
+        val table = if (crop != null && crop.width != 1280 && cropHeight in 100..4096)
+            Bitmap.createScaledBitmap(crop,1280,cropHeight,true) else crop ?: bitmap
         val rows = try {
+            val english=numbers?.takeIf { it.init(availability.dataPath,"eng") }
+            english?.setVariable("tessedit_char_whitelist","0123456789:")
             val best = File(availability.dataPath, "tessdata/ara_best.traineddata")
             copyAssetIfExists("tessdata/ara_best.traineddata", best)
             if (reader.init(availability.dataPath, if (best.exists()) "ara_best" else "ara"))
-                recoverRegistrationNames(bitmap, RegistrationGrid.read(bitmap, reader)) { scaled ->
-                    RegistrationGrid.read(scaled, reader)
+                recoverRegistrationNames(table, RegistrationGrid.read(table, reader, crop != null,english)) { scaled ->
+                    RegistrationGrid.read(scaled, reader, crop != null,english)
                 } else emptyList()
-        } catch (_: RuntimeException) { emptyList() } finally { reader.recycle() }
-        return if (rows.isEmpty()) recognizeWithBoxes(bitmap)
-            else Result.success(OcrPageResult("", emptyList(), bitmap.width, bitmap.height, tableRows=rows))
+        } catch (_: RuntimeException) { emptyList() } finally { reader.recycle(); numbers?.recycle() }
+        return try {
+            if (rows.isEmpty()) recognizeWithBoxes(table)
+            else Result.success(OcrPageResult("", emptyList(), table.width, table.height, tableRows=rows))
+        } finally { if(table !== bitmap && table !== crop) table.recycle(); crop?.recycle() }
     }
 
     internal fun recoverRegistrationNames(

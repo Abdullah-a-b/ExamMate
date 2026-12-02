@@ -115,7 +115,9 @@ object CourseParser {
         "الإرمهجيات" to "البرمجيات", "الإرمحيات" to "البرمجيات",
         "الاصططناعي" to "الاصطناعي", "اصططناعي" to "اصطناعي",
         "والاصططناعي" to "والاصطناعي",
-        "توتيقها" to "توثيقها", "توتيق" to "توثيق",
+        "ادالاة" to "إدارة", "الإبرهجيات" to "البرمجيات", "الدمجيات" to "البرمجيات",
+        "الورمجيات" to "البرمجيات", "تونيفها" to "توثيقها", "واحقات" to "واجهات", "اساحسات" to "أساسيات", "اساسبات" to "أساسيات",
+        "هواعد" to "قواعد", "الإرمجة" to "البرمجة", "توتيقها" to "توثيقها", "توتيق" to "توثيق",
         "الانجليزية" to "الإنجليزية", "الانجليزيه" to "الإنجليزية",
         "النقائنة" to "النقالة", "النقائة" to "النقالة"
     )
@@ -141,7 +143,10 @@ object CourseParser {
         customExclusions: List<String> = emptyList(),
         sourceImageId: Long = 0
     ): List<Course> {
+        val creditedCodes = rows.filter { (it["creditHours"]?.toIntOrNull() ?: 0) > 0 }
+            .mapNotNull { it["courseCode"] }.toSet()
         return completeRepeatedNames(rows.mapNotNull { row ->
+            if (row["courseCode"] in creditedCodes && row["creditHours"]?.toIntOrNull()==0) return@mapNotNull null
             try {
                 val codeRaw = row["courseCode"]?.trim() ?: ""
                 val name = cleanPrintedName(row["courseName"].orEmpty())
