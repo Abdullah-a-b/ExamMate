@@ -69,17 +69,41 @@ class TesseractEngine(private val context: Context) {
             val best = File(availability.dataPath, "tessdata/ara_best.traineddata")
             copyAssetIfExists("tessdata/ara_best.traineddata", best)
             if (reader.init(availability.dataPath, if (best.exists()) "ara_best" else "ara"))
-                RegistrationGrid.read(bitmap, reader).ifEmpty {
-                    val width = 1280
-                    val height = (bitmap.height.toLong()*width/bitmap.width).toInt()
-                    if (bitmap.width == width || height !in 100..4096) emptyList() else {
-                        val scaled = Bitmap.createScaledBitmap(bitmap,width,height,true)
-                        try { RegistrationGrid.read(scaled,reader) } finally { scaled.recycle() }
-                    }
+                recoverRegistrationNames(bitmap, RegistrationGrid.read(bitmap, reader)) { scaled ->
+                    RegistrationGrid.read(scaled, reader)
                 } else emptyList()
         } catch (_: RuntimeException) { emptyList() } finally { reader.recycle() }
         return if (rows.isEmpty()) recognizeWithBoxes(bitmap)
             else Result.success(OcrPageResult("", emptyList(), bitmap.width, bitmap.height, tableRows=rows))
+    }
+
+    internal fun recoverRegistrationNames(
+        bitmap: Bitmap,
+        initial: List<Map<String, String>>,
+        read: (Bitmap) -> List<Map<String, String>>
+    ): List<Map<String, String>> {
+        val parser = com.exammate.domain.parser.CourseParser
+        fun name(row: Map<String,String>) = parser.cleanPrintedName(row["courseName"].orEmpty())
+        fun incomplete(row: Map<String,String>) = !name(row).contains(' ')
+        var rows = initial
+        for (width in listOf(1280, 1600)) {
+            if (rows.isNotEmpty() && rows.none(::incomplete)) break
+            val height = (bitmap.height.toLong() * width / bitmap.width).toInt()
+            if (width == bitmap.width || height !in 100..4096) continue
+            val scaled = Bitmap.createScaledBitmap(bitmap, width, height, true)
+            val alternative = try { read(scaled) } catch (_: RuntimeException) { emptyList() }
+                finally { scaled.recycle() }
+            if (rows.isEmpty()) { rows = alternative; continue }
+            val titles = alternative.groupBy { it["courseCode"] }
+            rows = rows.map { row ->
+                if (!incomplete(row) || row["courseCode"].isNullOrBlank()) return@map row
+                val short = name(row)
+                val candidates = titles[row["courseCode"]].orEmpty().map(::name).distinct()
+                    .filter { it.contains(' ') && (short.isEmpty() || it.endsWith(" $short")) }
+                candidates.singleOrNull()?.let { row + ("courseName" to it) } ?: row
+            }
+        }
+        return rows
     }
 
     fun recognizeText(bitmap: Bitmap): Result<String> {

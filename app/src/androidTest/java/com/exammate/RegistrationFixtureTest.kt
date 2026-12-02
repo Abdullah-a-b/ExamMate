@@ -19,6 +19,24 @@ class RegistrationFixtureTest {
             "011610800" to "مهارات الاتصال والتواصل (اللغة الإنجليزية 2)",
         )
 
+    @Test fun retriesOnlyTitleWhenPhoneReturnsLastWord() {
+        val test = InstrumentationRegistry.getInstrumentation()
+        val assets = test.context.assets
+        assumeTrue("registration-local.jpg" in assets.list("").orEmpty())
+        val original = assets.open("registration-local.jpg").use { BitmapFactory.decodeStream(it) }
+        val phone = android.graphics.Bitmap.createScaledBitmap(original,1198,855,true)
+        original.recycle()
+        val engine = TesseractEngine(test.targetContext)
+        try {
+            val partial = mapOf("courseCode" to "072143900", "courseName" to "البرمجيات",
+                "days" to "ح ث", "lectureStart" to "14:15", "deliveryMode" to "مدمج")
+            val rows = engine.recoverRegistrationNames(phone,listOf(partial)) { image ->
+                engine.recognizeRegistration(image).getOrThrow().tableRows
+            }
+            assertEquals(listOf(partial + ("courseName" to expectedNames.getValue("072143900"))),rows)
+        } finally { phone.recycle() }
+    }
+
     @Test
     fun readsWrappedTitleAfterJpegCompression() {
         val test = InstrumentationRegistry.getInstrumentation()
