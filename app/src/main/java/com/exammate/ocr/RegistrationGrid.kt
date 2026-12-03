@@ -43,10 +43,21 @@ internal object RegistrationGrid {
             if (runs.isEmpty() || y - runs.last().last > 4) runs.add(y..y)
             else runs[runs.lastIndex] = runs.last().first..y
         }
-        val band =
-            runs.lastOrNull { it.first > h / 8 && it.count() in w / 40..w / 6 } ?: return null
+        val candidates = runs.filter { it.first > h / 8 && it.count() in w / 40..w / 6 }
+        val band = candidates.maxByOrNull { band ->
+            val ys = band.first + 2 until band.last - 1 step 2
+            val delta = maxOf(2, w / 320)
+            // Column dividers persist through the header, unlike letters in a banner or footer.
+            (delta until w - delta).count { x ->
+                ys.count { y ->
+                    val center = Color.green(photo.getPixel(x, y))
+                    center > maxOf(Color.green(photo.getPixel(x-delta, y)), Color.green(photo.getPixel(x+delta, y))) + 3
+                } > ys.count() / 2
+            }
+        } ?: return null
         val top = maxOf(0, band.first - w / 80)
-        return Bitmap.createBitmap(photo, 0, top, w, h - top)
+        val bottom = runs.firstOrNull { it.first > band.last }?.first ?: h
+        return Bitmap.createBitmap(photo, 0, top, w, bottom - top)
     }
 
     fun read(
@@ -264,10 +275,45 @@ internal object RegistrationGrid {
             anchors
                 .filter { it.first.centerX() in codeCol.first..codeCol.second }
                 .sortedBy { it.first.centerY() }
-        if (codes.isEmpty()) return emptyList()
+        val allCodes = codes.toMutableList()
+        if (portal && numbers != null && codeCol == cols.last() && headerBand.isNotEmpty()) {
+            val start = headerBand.first()
+            val xs = w/12 until w*11/12 step maxOf(2,w/120)
+            val base = (start until h).firstOrNull { yy -> xs.count { gray(it,yy)<120 } < xs.count()/2 } ?: h
+            var previous = base
+            for (yy in base+5 until h-2) {
+                if (yy-previous < w/25 || xs.count { x ->
+                    gray(x,yy) < 249 && gray(x,yy)+1 < maxOf(gray(x,yy-2),gray(x,yy+2))
+                } < xs.count()*.6) continue
+                if (yy-previous > w/5) break
+                if (allCodes.none { it.first.centerY() in previous..yy }) {
+                    val rect = Rect(codeCol.first+2,previous+3,codeCol.second-1,yy-2)
+                    val value = read(rect,cutoff=0,line=true,engine=numbers).trim()
+                    if (value.matches(Regex("""\d{8,9}"""))) allCodes.add(rect to value)
+                }
+                previous = yy
+            }
+        }
+        if (portal && numbers != null && cols.size == 9 && codeCol == cols.last()) {
+            val clockCol = cols[4]
+            val clocks = printed.positions().filter { (r,text) ->
+                r.centerX() in clockCol.first..clockCol.second && Regex("""\d{1,2}:\d{2}""").matches(text)
+            }
+            for ((clock, _) in clocks) {
+                val y = clock.centerY()
+                val radius = maxOf(clock.height(), w/60)
+                if (allCodes.any { kotlin.math.abs(it.first.centerY()-y) < radius }) continue
+                val rect = Rect(codeCol.first+1,maxOf(0,y-radius),codeCol.second,minOf(h,y+radius))
+                val code = sequenceOf(0,180,210).map { read(rect,cutoff=it,line=true,engine=numbers).trim() }
+                    .firstOrNull { Regex("""\d{8,9}""").matches(it) } ?: continue
+                allCodes.add(rect to code)
+            }
+        }
+        val rowCodes = allCodes.sortedBy { it.first.centerY() }
+        if (rowCodes.isEmpty()) return emptyList()
 
         val probe = codeCol.first + delta * 2
-        val dark = (0 until codes.first().first.top).filter { gray(probe, it) < 110 }
+        val dark = (0 until rowCodes.first().first.top).filter { gray(probe, it) < 110 }
         if (dark.size < 8) return emptyList()
         val headerTop =
             dark.last().let { last ->
@@ -301,12 +347,12 @@ internal object RegistrationGrid {
             } ?: return emptyList()
         val unit = (cols.last().second - cols.first().first) / 518.0
         val tiny = PortalPrint(::gray, unit)
-        return codes.mapIndexed { i, (box, code) ->
+        return rowCodes.mapIndexed { i, (box, code) ->
             val y = box.centerY()
-            val top = if (i == 0) headerBottom else (codes[i - 1].first.centerY() + y) / 2
+            val top = if (i == 0) headerBottom else (rowCodes[i - 1].first.centerY() + y) / 2
             val bottom =
-                if (i == codes.lastIndex) minOf(h, y + (y - top))
-                else (codes[i + 1].first.centerY() + y) / 2
+                if (i == rowCodes.lastIndex) minOf(h, y + (y - top))
+                else (rowCodes[i + 1].first.centerY() + y) / 2
             fun cell(col: Pair<Int, Int>) =
                 Rect(col.first + delta, top + 2, col.second - delta, bottom - 2)
             val nameCell = cell(nameCol)
@@ -428,7 +474,9 @@ internal object RegistrationGrid {
             val dayGroup = printedLabel(daysCol, setOf("س ن", "ح ث")).ifEmpty { day }
             val actualMode =
                 if (portal && mode.isBlank())
-                    tiny.label(nameCell, setOf("مدمج", "وجاهي"), 0.52, 0.035)
+                    sequenceOf(1.0, .93, 1.08, .85).map { factor ->
+                        PortalPrint(::gray,unit*factor).label(nameCell, setOf("مدمج", "وجاهي"), 0.52, 0.035)
+                    }.firstOrNull { it.isNotBlank() }.orEmpty()
                 else mode
             val hours =
                 credits
