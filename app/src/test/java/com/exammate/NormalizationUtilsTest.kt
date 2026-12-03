@@ -7,11 +7,11 @@ import org.junit.Test
 class NormalizationUtilsTest {
 
     @Test
-    fun `T03 normalizeCourseCode strips leading zeros and converts Arabic digits`() {
-        assertEquals("11610800", NormalizationUtils.normalizeCourseCode("011610800"))
+    fun `T03 normalizeCourseCode keeps leading zeros and converts Arabic digits`() {
         assertEquals("11610800", NormalizationUtils.normalizeCourseCode("11610800"))
-        assertEquals("11610800", NormalizationUtils.normalizeCourseCode("٠١١٦١٠٨٠٠"))
-        assertEquals("72134500", NormalizationUtils.normalizeCourseCode("072-1345-00"))
+        assertEquals("011610800", NormalizationUtils.normalizeCourseCode("011610800"))
+        assertEquals("011610800", NormalizationUtils.normalizeCourseCode("٠١١٦١٠٨٠٠"))
+        assertEquals("072134500", NormalizationUtils.normalizeCourseCode("072-1345-00"))
     }
 
     @Test

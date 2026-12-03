@@ -30,8 +30,16 @@ fun ProcessingScreen(
         factory = ProcessingViewModel.Factory(app.repository, app.settingsRepository, context, scheduleId)
     )
 
+    var leaving by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    val discard = {
+        if (!leaving) {
+            leaving = true
+            viewModel.discard(onBack)
+        }
+    }
+    androidx.activity.compose.BackHandler(onBack = discard)
     val progress by viewModel.progress.collectAsState()
-    val currentPage by viewModel.currentPage.collectAsState()
+    val tables by viewModel.tables.collectAsState()
     val totalPages by viewModel.totalPages.collectAsState()
     val statusMessage by viewModel.statusMessage.collectAsState()
     val isComplete by viewModel.isComplete.collectAsState()
@@ -39,7 +47,7 @@ fun ProcessingScreen(
     val ocrWarning by viewModel.ocrWarning.collectAsState()
 
     LaunchedEffect(isComplete) {
-        if (isComplete) onProcessingComplete()
+        if (isComplete && !leaving) onProcessingComplete()
     }
 
     LaunchedEffect(Unit) {
@@ -52,8 +60,7 @@ fun ProcessingScreen(
                 title = { Text("معالجة الجداول") },
                 navigationIcon = {
                     IconButton(onClick = {
-                        viewModel.cancelProcessing()
-                        onBack()
+                        discard()
                     }) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, "رجوع")
                     }
@@ -86,7 +93,7 @@ fun ProcessingScreen(
                         textAlign = TextAlign.Center
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        OutlinedButton(onClick = onBack) {
+                        OutlinedButton(onClick = discard) {
                             Text("رجوع")
                         }
                         Button(onClick = { viewModel.startProcessing() }) {
@@ -111,7 +118,7 @@ fun ProcessingScreen(
 
                     if (totalPages > 0) {
                         Text(
-                            text = "الصفحة $currentPage من $totalPages",
+                            text = "الجداول المصوّرة التي انتهى فحصها: $tables",
                             fontSize = 14.sp,
                             color = ExcludedText
                         )
@@ -140,8 +147,7 @@ fun ProcessingScreen(
 
                     OutlinedButton(
                         onClick = {
-                            viewModel.cancelProcessing()
-                            onBack()
+                            discard()
                         }
                     ) {
                         Text("إلغاء العملية")

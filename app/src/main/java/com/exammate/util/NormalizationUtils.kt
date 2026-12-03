@@ -25,14 +25,12 @@ object NormalizationUtils {
      * Normalize a course code for comparison:
      * - Convert Arabic/Hindi digits to Western 0-9
      * - Remove spaces, dashes, and non-digit characters
-     * - Strip leading zeros (keeping "0" if all zeros)
+     * - Preserve leading zeros in identifiers
      */
     fun normalizeCourseCode(raw: String): String {
         val westernDigits = normalizeDigits(raw)
         val digitsOnly = westernDigits.filter { it.isDigit() }
-        if (digitsOnly.isEmpty()) return ""
-        val trimmed = digitsOnly.trimStart('0')
-        return trimmed.ifEmpty { "0" }
+        return digitsOnly
     }
 
     /**
@@ -142,7 +140,19 @@ object NormalizationUtils {
         val cleaned = normalizeCourseName(dayGroupStr)
             .replace(Regex("\\s+و\\s+"), " ")
             .replace(Regex("\\s+و(?=ال)"), " ")
-        return normalizeDays(cleaned)
+        // Resolve common dotted-letter substitutions only inside complete weekday names.
+        val weekdays = listOf("السبت","الاحد","الاثنين","الثلاثاء","الاربعاء","الخميس","الجمعه")
+        fun outline(word: String) = word.replace('ذ','د').replace('ث','ت')
+        val tokens = cleaned.replace(Regex("(?<=.)وال"), " وال").split(Regex("[^ء-ي]+")).map { token ->
+            val bare = token.removePrefix("و")
+            weekdays.singleOrNull { outline(it) == outline(bare) }
+                ?: weekdays.singleOrNull { day ->
+                    // A noisy printed weekday may contain one misread letter.
+                    bare.length >= 5 && day.length == bare.length &&
+                        outline(day).zip(outline(bare)).count { (a,b) -> a != b } == 1
+                } ?: if (bare in setOf("سن", "نس", "حث", "ثح")) bare.toList().joinToString(" ") else bare
+        }
+        return normalizeDays(tokens.joinToString(" "))
     }
 
     /**
@@ -159,8 +169,8 @@ object NormalizationUtils {
     fun detectDeliveryMode(text: String): String {
         val normalized = normalizeCourseName(text)
         return when {
-            normalized.contains("وجاهي") -> "IN_PERSON"
-            normalized.contains("مدمج") -> "BLENDED"
+            Regex("وجاه[يى]?").containsMatchIn(normalized) -> "IN_PERSON"
+            Regex("مدم[جحخ]").containsMatchIn(normalized) -> "BLENDED"
             else -> "UNKNOWN"
         }
     }

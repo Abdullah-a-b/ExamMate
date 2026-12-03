@@ -21,6 +21,10 @@ class ExamRepository(private val dao: ExamMateDao) {
 
     fun getAllSchedules(): Flow<List<ScheduleEntity>> = dao.getAllSchedules()
 
+    suspend fun discardDraft(id: Long) = dao.discardDraft(id)
+    suspend fun confirmReview(id: Long, changes: List<Exam>) =
+        dao.confirmReview(id, changes.map { it.toEntity(id) })
+
     suspend fun getSchedule(id: Long) = dao.getScheduleById(id)
 
     suspend fun updateSchedule(schedule: ScheduleEntity) = dao.updateSchedule(schedule)
@@ -28,6 +32,11 @@ class ExamRepository(private val dao: ExamMateDao) {
     suspend fun deleteSchedule(schedule: ScheduleEntity) {
         deleteAllForSchedule(schedule.id)
         dao.deleteSchedule(schedule)
+    }
+
+    suspend fun saveImport(scheduleId: Long, courses: List<Course>, slots: List<ExamSlot>, exams: List<Exam>) {
+        dao.replaceImport(scheduleId, courses.map { it.toEntity(scheduleId) },
+            slots.map { it.toEntity(scheduleId) }, exams.map { it.toEntity(scheduleId) })
     }
 
     suspend fun saveCourses(courses: List<Course>, scheduleId: Long) {
@@ -132,6 +141,7 @@ class ExamRepository(private val dao: ExamMateDao) {
         examDate = examDate,
         examStart = examStart,
         examEnd = examEnd,
+        sectionNumber = sectionNumber,
         tableType = tableType.name,
         courseCode = courseCode,
         courseName = courseName,
@@ -148,6 +158,7 @@ class ExamRepository(private val dao: ExamMateDao) {
         examDate = examDate,
         examStart = examStart,
         examEnd = examEnd,
+        sectionNumber = sectionNumber,
         tableType = runCatching { TableType.valueOf(tableType) }.getOrDefault(TableType.INDIRECT),
         courseCode = courseCode,
         courseName = courseName

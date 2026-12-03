@@ -152,7 +152,7 @@ fun ExamScheduleScreen(
                         Text("التاريخ: ${TimeUtils.formatDateForDisplay(exam.examDate)} (${exam.examDay})")
                     }
                     if (exam.examStart.isNotBlank()) {
-                        Text("الوقت: ${exam.examStart}${if (exam.examEnd.isNotBlank()) " - ${exam.examEnd}" else ""}")
+                        Text("الوقت: ${TimeUtils.displayInterval(exam.examStart, exam.examEnd)}")
                     }
                     if (exam.notes.isNotBlank()) {
                         Text("ملاحظات: ${exam.notes}", color = NeedsReviewText)
@@ -262,7 +262,7 @@ fun ExamCard(
                             )
                             Spacer(modifier = Modifier.width(4.dp))
                             Text(
-                                text = "${exam.examStart}${if (exam.examEnd.isNotBlank()) " - ${exam.examEnd}" else ""}",
+                                text = "${TimeUtils.displayInterval(exam.examStart, exam.examEnd)}",
                                 fontSize = 14.sp,
                                 fontWeight = FontWeight.Medium
                             )

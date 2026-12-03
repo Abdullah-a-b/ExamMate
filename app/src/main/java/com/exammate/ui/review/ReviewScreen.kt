@@ -39,6 +39,8 @@ fun ReviewScreen(
         factory = ReviewViewModel.Factory(app.repository, scheduleId)
     )
 
+    val discard = { viewModel.finish(false, onBack) }
+    androidx.activity.compose.BackHandler(onBack = discard)
     val exams by viewModel.exams.collectAsState()
     var editingExam by remember { mutableStateOf<Exam?>(null) }
 
@@ -47,7 +49,7 @@ fun ReviewScreen(
             TopAppBar(
                 title = { Text("مراجعة النتائج") },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
+                    IconButton(onClick = discard) {
                         Icon(Icons.AutoMirrored.Filled.ArrowBack, "رجوع")
                     }
                 },
@@ -70,15 +72,14 @@ fun ReviewScreen(
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     OutlinedButton(
-                        onClick = onBack,
+                        onClick = discard,
                         modifier = Modifier.weight(1f)
                     ) {
                         Text("رجوع")
                     }
                     Button(
                         onClick = {
-                            viewModel.markScheduleComplete()
-                            onConfirm()
+                            viewModel.finish(true, onConfirm)
                         },
                         modifier = Modifier.weight(1f),
                         colors = ButtonDefaults.buttonColors(containerColor = Accent)
@@ -101,6 +102,9 @@ fun ReviewScreen(
         ) {
             item {
                 ReviewSummaryCard(exams)
+                val report = remember(scheduleId) { context.getSharedPreferences("exam_mate_temp", 0)
+                    .getString("import_report_$scheduleId", null) }
+                if (report != null) Text(report, modifier = Modifier.padding(top = 8.dp), fontSize = 14.sp)
             }
 
             if (exams.isEmpty()) {
@@ -295,7 +299,7 @@ fun ExamReviewCard(
                         Column {
                             Text("الوقت", fontSize = 12.sp, color = ExcludedText)
                             Text(
-                                "${exam.examStart}${if (exam.examEnd.isNotBlank()) " - ${exam.examEnd}" else ""}",
+                                "${TimeUtils.displayInterval(exam.examStart, exam.examEnd)}",
                                 fontWeight = FontWeight.Medium
                             )
                         }

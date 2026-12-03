@@ -44,8 +44,10 @@ object PdfPageRenderer {
 
             for (i in 0 until total) {
                 val page = renderer.openPage(i)
-                val width = (page.width * scale).coerceAtLeast(1)
-                val height = (page.height * scale).coerceAtLeast(1)
+                val factor = maxOf(scale.toDouble(), 1550.0 / page.width)
+                    .coerceAtMost(kotlin.math.sqrt(7_000_000.0 / page.width / page.height))
+                val width = (page.width * factor).toInt().coerceAtLeast(1)
+                val height = (page.height * factor).toInt().coerceAtLeast(1)
                 val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
                 bitmap.eraseColor(Color.WHITE)
                 try {

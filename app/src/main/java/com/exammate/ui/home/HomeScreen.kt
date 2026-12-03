@@ -139,7 +139,7 @@ fun HomeScreen(
                                 )
                                 Spacer(modifier = Modifier.height(4.dp))
                                 Text(
-                                    text = "${TimeUtils.formatDateForDisplay(nearest.examDate)} (${nearest.examDay}) • ${nearest.examStart}${if (nearest.examEnd.isNotBlank()) " - ${nearest.examEnd}" else ""}",
+                                    text = "${TimeUtils.formatDateForDisplay(nearest.examDate)} (${nearest.examDay}) • ${TimeUtils.displayInterval(nearest.examStart, nearest.examEnd)}",
                                     color = Color.White,
                                     fontSize = 14.sp
                                 )
